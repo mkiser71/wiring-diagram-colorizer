@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{DIAGRAM_TITLE}} — Interactive Color Wiring Diagram</title>
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; }
+  #wiring-svg text { font-family: Inter, system-ui, -apple-system, sans-serif; user-select: none; }
+  .wire-seg { cursor: pointer; transition: opacity 0.16s ease; }
+  .wire-seg:hover .wire-halo { opacity: 0.55; }
+  .wire-seg.is-active .wire-halo { opacity: 0.92; }
+  .component { cursor: pointer; transition: opacity 0.16s ease; }
+  .component:hover .callout-bg { stroke: #2563EB; stroke-width: 2.1; fill: #EFF6FF; }
+  .component.is-primary .callout-bg { fill: #2563EB !important; stroke: #1D4ED8 !important; stroke-width: 2.2 !important; }
+  .component.is-primary .callout-num { fill: #FFFFFF !important; }
+  .component.is-linked .callout-bg { fill: #FEF08A !important; stroke: #CA8A04 !important; stroke-width: 2.0 !important; }
+  .component.is-primary { filter: drop-shadow(0 0 4px rgba(37, 99, 235, 0.55)); }
+  .component.is-linked { filter: drop-shadow(0 0 3.5px rgba(234, 179, 8, 0.55)); }
+  .legend-swatch { cursor: pointer; }
+  .legend-swatch:hover rect { fill: #E2E8F0; }
+  .legend-swatch.is-active rect { fill: #DBEAFE; stroke: #2563EB; stroke-width: 1; }
+
+  /* Focus mode: Dim Others vs Hide Others */
+  svg.has-focus.mode-dim .wire-seg:not(.is-active),
+  svg.has-focus.mode-dim .splice-dot:not(.is-active),
+  svg.has-focus.mode-dim .wlabel:not(.is-active) { opacity: 0.09; pointer-events: auto; }
+  svg.has-focus.mode-dim .component:not(.is-primary):not(.is-linked) { opacity: 0.14; }
+  svg.has-focus.mode-dim .component-frame,
+  svg.has-focus.mode-dim #connectors-layer { opacity: 0.22; }
+
+  svg.has-focus.mode-hide .wire-seg:not(.is-active),
+  svg.has-focus.mode-hide .splice-dot:not(.is-active),
+  svg.has-focus.mode-hide .wlabel:not(.is-active) { opacity: 0; pointer-events: none; }
+  svg.has-focus.mode-hide .component:not(.is-primary):not(.is-linked) { opacity: 0; pointer-events: none; }
+  svg.has-focus.mode-hide .component-frame { opacity: 0.12; }
+  svg.has-focus.mode-hide #connectors-layer { opacity: 0.14; }
+
+  .legend-row { transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease; }
+  .legend-row.is-primary { background: color-mix(in srgb, var(--primary) 16%, transparent); border-color: var(--primary); }
+  .legend-row.is-linked { background: rgba(250, 204, 21, 0.18); border-color: #CA8A04; }
+  .legend-row.is-dimmed { opacity: 0.42; }
+
+  #canvas-viewport { cursor: grab; touch-action: none; }
+  #canvas-viewport.dragging { cursor: grabbing; }
+</style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased flex flex-col h-screen overflow-hidden">
+
+  <!-- Top Controls Header -->
+  <header class="shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-2.5 h-6 rounded-full bg-red-600 shrink-0"></div>
+      <div class="min-w-0">
+        <h1 id="hdr-title" class="text-sm font-bold leading-tight truncate">{{DIAGRAM_TITLE}}</h1>
+        <p class="text-xs text-[var(--muted-foreground)] leading-tight hidden sm:block">Click any wire, component, or color swatch to trace &amp; focus</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+      <div class="inline-flex rounded-md border border-[var(--border)] bg-[var(--background)] p-0.5" role="group" aria-label="Focus visibility mode">
+        <button id="btn-mode-dim" class="px-2.5 py-1 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition">Dim Others</button>
+        <button id="btn-mode-hide" class="px-2.5 py-1 rounded font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Hide Others</button>
+      </div>
+
+      <div class="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--background)]">
+        <button id="btn-zoom-out" class="px-2 py-1 hover:bg-[var(--accent)] font-bold" title="Zoom out">&minus;</button>
+        <span id="zoom-readout" class="px-1.5 font-mono tabular-nums text-[var(--muted-foreground)] min-w-[44px] text-center">100%</span>
+        <button id="btn-zoom-in" class="px-2 py-1 hover:bg-[var(--accent)] font-bold" title="Zoom in">+</button>
+        <button id="btn-zoom-fit" class="px-2 py-1 border-l border-[var(--border)] hover:bg-[var(--accent)]" title="Fit diagram">Fit</button>
+      </div>
+
+      <button id="btn-clear" class="hidden px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] font-medium">Clear Focus (Esc)</button>
+
+      <div class="inline-flex items-center gap-1">
+        <button id="btn-dl-png" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] font-medium" title="Download 3x PNG">PNG</button>
+        <button id="btn-dl-svg" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] font-medium" title="Download pure vector SVG">SVG</button>
+      </div>
+
+      <button id="btn-toggle-legend" class="lg:hidden px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Legend</button>
+    </div>
+  </header>
+
+  <!-- Active Selection Banner -->
+  <div id="focus-bar" class="hidden shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs z-10">
+    <div id="focus-summary" class="flex flex-wrap items-center gap-1.5 min-w-0"></div>
+    <button id="focus-clear-inline" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline shrink-0">Show All</button>
+  </div>
+
+  <!-- Main Side-by-Side Workspace -->
+  <main class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+    <section class="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--background)] relative overflow-hidden">
+      <div id="canvas-viewport" class="flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center p-2">
+        <div id="svg-stage" class="w-full h-full flex items-center justify-center origin-center" style="transform: translate(0px,0px) scale(1);">
+          <div id="svg-host" class="w-full h-full max-w-full max-h-full bg-white rounded-lg border border-[var(--border)] shadow-sm overflow-hidden flex items-center justify-center">
+            <!-- Inject pure-vector <svg id="wiring-svg" class="mode-dim"> here -->
+          </div>
+        </div>
+      </div>
+      <div class="shrink-0 px-3 py-1 border-t border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+        <span id="hover-readout" class="truncate">Hover a wire or component to inspect &bull; Scroll to zoom &bull; Drag to pan</span>
+        <span class="hidden sm:inline shrink-0">Click background or press <kbd class="px-1 py-0.5 rounded border border-[var(--border)] font-mono">Esc</kbd> to reset</span>
+      </div>
+    </section>
+
+    <aside id="legend-panel" class="hidden lg:flex flex-col w-full lg:w-[340px] xl:w-[380px] shrink-0 bg-[var(--card)] border-t lg:border-t-0 lg:border-l border-[var(--border)] h-[46vh] lg:h-full min-h-0 z-10">
+      <div class="shrink-0 p-2.5 border-b border-[var(--border)] space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <h2 id="legend-heading" class="text-xs font-bold tracking-wide uppercase text-[var(--foreground)]">Component Legend</h2>
+          <div class="flex items-center gap-1.5">
+            <label id="linked-only-wrap" class="hidden items-center gap-1 text-xs text-[var(--muted-foreground)] cursor-pointer select-none">
+              <input id="chk-linked-only" type="checkbox" class="accent-[var(--primary)]" />
+              Linked only
+            </label>
+            <span id="legend-count" class="text-xs font-mono text-[var(--muted-foreground)]">0</span>
+          </div>
+        </div>
+        <input id="legend-search" type="search" placeholder="Search component or #..." class="w-full px-2.5 py-1.5 text-xs rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:ring-1 focus:ring-[var(--primary)]" />
+      </div>
+      <div id="legend-list" class="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1"></div>
+    </aside>
+  </main>
+
+<script>
+/*
+ * Populate DIAGRAM_CONFIG for any schematic:
+ *   exportName:  filename base for PNG/SVG downloads
+ *   exportWidth / exportHeight: SVG viewBox width & height
+ *   palette:     { code: '#HEX', ... }
+ *   colorNames:  { code: 'COLOR NAME', ... }
+ *   components:  { "1": "COMPONENT NAME", ... }
+ *   nets:        { net_id: { name: "...", color: "Ro", comps: [10, 49] }, ... }
+ *   compGroups:  { "10": [7,8,9], ... }   // optional parent/child component grouping
+ *   sharedBuses: ["net_gnd", "net_12v_bus"] // optional shared buses kept as expandable pills on component click
+ */
+window.initWiringViewer = function(cfg) {
+  const { palette, colorNames, components, nets, compGroups = {}, sharedBuses = [], exportName = 'color_wiring_diagram', exportWidth = 1000, exportHeight = 720 } = cfg;
+  const SHARED = new Set(sharedBuses);
+  const svgEl = document.getElementById('wiring-svg');
+  const compIds = Object.keys(components).sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+  const COMP_NETS = {}, COMP_COLORS = {};
+  compIds.forEach(id => { COMP_NETS[id] = new Set(); COMP_COLORS[id] = new Set(); });
+  Object.entries(nets).forEach(([nid, net]) => {
+    (net.comps || []).forEach(c => {
+      const k = String(c);
+      if (COMP_NETS[k]) COMP_NETS[k].add(nid);
+    });
+  });
+  svgEl.querySelectorAll('.wire-seg').forEach(el => {
+    const nid = el.dataset.net, col = el.dataset.color;
+    (nets[nid]?.comps || []).forEach(c => {
+      const k = String(c);
+      if (COMP_COLORS[k]) COMP_COLORS[k].add(col);
+    });
+  });
+
+  const colorPillHTML = code => {
+    const p = code.split('-');
+    const bg = p.length === 1 ? (palette[p[0]] || '#888') : `repeating-linear-gradient(90deg, ${palette[p[0]]||'#888'} 0 6px, ${palette[p[1]]||'#888'} 6px 12px)`;
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[11px] font-bold"><span class="w-4 h-2 rounded-sm inline-block shrink-0" style="background:${bg};border:1px solid rgba(15,23,42,0.35)"></span>${code}</span>`;
+  };
+  const miniDotsHTML = cols => [...cols].slice(0, 6).map(code => {
+    const p = code.split('-');
+    const bg = p.length === 1 ? (palette[p[0]] || '#888') : `linear-gradient(135deg, ${palette[p[0]]||'#888'} 50%, ${palette[p[1]]||'#888'} 50%)`;
+    return `<span class="w-2.5 h-2.5 rounded-full shrink-0 inline-block" title="${code}" style="background:${bg};border:1px solid rgba(15,23,42,0.35)"></span>`;
+  }).join('');
+
+  const legendList = document.getElementById('legend-list');
+  const legendSearch = document.getElementById('legend-search');
+  const chkLinkedOnly = document.getElementById('chk-linked-only');
+  const linkedOnlyWrap = document.getElementById('linked-only-wrap');
+  const legendCount = document.getElementById('legend-count');
+  const focusBar = document.getElementById('focus-bar');
+  const focusSummary = document.getElementById('focus-summary');
+  const btnClear = document.getElementById('btn-clear');
+  const hoverReadout = document.getElementById('hover-readout');
+  document.getElementById('legend-heading').textContent = `Component Legend (${compIds.length})`;
+  legendCount.textContent = String(compIds.length);
+
+  const legendRows = {};
+  compIds.forEach(id => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.dataset.comp = id;
+    row.className = 'legend-row w-full text-left px-2 py-1.5 rounded-md border border-transparent hover:bg-[var(--accent)] flex items-start gap-2';
+    row.innerHTML = `<span class="shrink-0 min-w-[24px] h-5 px-1 rounded-full border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] font-mono text-xs font-bold inline-flex items-center justify-center mt-0.5">${id}</span><div class="min-w-0 flex-1"><div class="text-xs font-medium leading-snug text-[var(--foreground)] break-words">${components[id]}</div><div class="flex items-center gap-1 mt-0.5">${miniDotsHTML(COMP_COLORS[id])}</div></div><span class="row-tag hidden shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded mt-0.5"></span>`;
+    row.addEventListener('click', () => selectComponent(id));
+    legendList.appendChild(row);
+    legendRows[id] = row;
+  });
+
+  let state = { type: null, id: null, mode: 'dim' };
+  const setFocusMode = mode => {
+    state.mode = mode;
+    svgEl.classList.toggle('mode-dim', mode === 'dim');
+    svgEl.classList.toggle('mode-hide', mode === 'hide');
+    const bDim = document.getElementById('btn-mode-dim'), bHide = document.getElementById('btn-mode-hide');
+    bDim.className = mode === 'dim' ? 'px-2.5 py-1 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition' : 'px-2.5 py-1 rounded font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition';
+    bHide.className = mode === 'hide' ? 'px-2.5 py-1 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition' : 'px-2.5 py-1 rounded font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition';
+  };
+
+  function filterLegendList() {
+    const q = legendSearch.value.trim().toLowerCase();
+    const onlyLinked = chkLinkedOnly.checked && state.type !== null;
+    let vis = 0;
+    compIds.forEach(id => {
+      const row = legendRows[id];
+      const ok = (!q || id.toLowerCase() === q || `#${id}`.toLowerCase().includes(q) || components[id].toLowerCase().includes(q))
+        && (!onlyLinked || row.classList.contains('is-primary') || row.classList.contains('is-linked'));
+      row.style.display = ok ? '' : 'none';
+      if (ok) vis++;
+    });
+    legendCount.textContent = `${vis}/${compIds.length}`;
+  }
+
+  function applySelection() {
+    const activeNets = new Set(), primaryComps = new Set(), linkedComps = new Set();
+    let activeColor = null, compBusNets = [];
+
+    if (state.type === 'net') {
+      activeNets.add(state.id);
+      (nets[state.id]?.comps || []).forEach(c => linkedComps.add(String(c)));
+    } else if (state.type === 'comp') {
+      const cid = String(state.id);
+      primaryComps.add(cid);
+      (compGroups[cid] || []).forEach(g => linkedComps.add(String(g)));
+      const directNets = new Set(), busNets = new Set();
+      [cid, ...(compGroups[cid] || []).map(String)].forEach(tc => {
+        (COMP_NETS[tc] || []).forEach(n => (SHARED.has(n) ? busNets : directNets).add(n));
+      });
+      const chosen = directNets.size > 0 ? directNets : busNets;
+      compBusNets = [...busNets];
+      chosen.forEach(n => {
+        activeNets.add(n);
+        (nets[n]?.comps || []).forEach(p => { const pk = String(p); if (!primaryComps.has(pk)) linkedComps.add(pk); });
+      });
+    } else if (state.type === 'color') {
+      activeColor = state.id;
+      svgEl.querySelectorAll('.wire-seg').forEach(el => {
+        if ((el.dataset.colors || '').split(',').includes(activeColor)) {
+          activeNets.add(el.dataset.net);
+          (nets[el.dataset.net]?.comps || []).forEach(c => linkedComps.add(String(c)));
+        }
+      });
+    }
+
+    const hasFocus = state.type !== null;
+    svgEl.classList.toggle('has-focus', hasFocus);
+    btnClear.classList.toggle('hidden', !hasFocus);
+    focusBar.classList.toggle('hidden', !hasFocus);
+    linkedOnlyWrap.classList.toggle('hidden', !hasFocus);
+    linkedOnlyWrap.classList.toggle('inline-flex', hasFocus);
+    if (!hasFocus) chkLinkedOnly.checked = false;
+
+    svgEl.querySelectorAll('.wire-seg').forEach(el => {
+      const isAct = hasFocus && (state.type === 'color' ? (el.dataset.colors || '').split(',').includes(activeColor) : activeNets.has(el.dataset.net));
+      el.classList.toggle('is-active', isAct);
+    });
+    svgEl.querySelectorAll('.splice-dot, .wlabel').forEach(el => el.classList.toggle('is-active', hasFocus && activeNets.has(el.dataset.net)));
+    svgEl.querySelectorAll('.component').forEach(el => {
+      const c = String(el.dataset.comp);
+      el.classList.toggle('is-primary', primaryComps.has(c));
+      el.classList.toggle('is-linked', !primaryComps.has(c) && linkedComps.has(c));
+    });
+    svgEl.querySelectorAll('.legend-swatch').forEach(el => el.classList.toggle('is-active', state.type === 'color' && el.dataset.swatch === activeColor));
+
+    let primaryTarget = null, linkedTarget = null;
+    compIds.forEach(id => {
+      const row = legendRows[id], tag = row.querySelector('.row-tag');
+      const isP = primaryComps.has(id), isL = !isP && linkedComps.has(id);
+      row.classList.toggle('is-primary', isP);
+      row.classList.toggle('is-linked', isL);
+      row.classList.toggle('is-dimmed', hasFocus && !isP && !isL);
+      if (isP) {
+        tag.textContent = 'Selected';
+        tag.className = 'row-tag shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded mt-0.5 bg-[var(--primary)] text-[var(--primary-foreground)]';
+        if (!primaryTarget) primaryTarget = row;
+      } else if (isL) {
+        tag.textContent = state.type === 'comp' ? 'Connected' : 'Linked';
+        tag.className = 'row-tag shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded mt-0.5 bg-amber-400/30 text-[var(--foreground)] border border-amber-500/50';
+        if (!linkedTarget) linkedTarget = row;
+      } else {
+        tag.className = 'row-tag hidden';
+      }
+    });
+    filterLegendList();
+    if ((primaryTarget || linkedTarget) && hasFocus) (primaryTarget || linkedTarget).scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    if (!hasFocus) focusSummary.innerHTML = '';
+    else if (state.type === 'net') {
+      const net = nets[state.id];
+      focusSummary.innerHTML = `<span class="font-bold">Wire Net:</span> ${colorPillHTML(net.color)} <span class="font-semibold">${net.name}</span> <span class="text-[var(--muted-foreground)]">&rarr;</span> ` +
+        net.comps.map(c => `<button type="button" onclick="window.__selComp('${c}')" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-xs font-medium">#${c} ${components[c]}</button>`).join('');
+    } else if (state.type === 'comp') {
+      const cid = String(state.id);
+      const allNets = [...new Set([...activeNets, ...compBusNets])];
+      focusSummary.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] font-mono font-bold">#${cid}</span> <span class="font-bold">${components[cid]}</span> <span class="text-[var(--muted-foreground)]">&bull; Circuits:</span> ` +
+        allNets.map(nid => {
+          const isBus = SHARED.has(nid) && !activeNets.has(nid);
+          return `<button type="button" onclick="window.__selNet('${nid}')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--background)] border ${isBus ? 'border-dashed opacity-80' : ''} border-[var(--border)] hover:border-[var(--primary)] text-xs">${colorPillHTML(nets[nid].color)}<span>${nets[nid].name.split(' (')[0]}</span></button>`;
+        }).join('');
+    } else if (state.type === 'color') {
+      focusSummary.innerHTML = `<span class="font-bold">Wire Color:</span> ${colorPillHTML(activeColor)} <span class="font-semibold">${colorNames[activeColor] || activeColor}</span> <span class="text-[var(--muted-foreground)]">(${linkedComps.size} linked components)</span>`;
+    }
+  }
+
+  const clearSelection = () => { state.type = null; state.id = null; applySelection(); };
+  const selectNet = nid => { if (state.type === 'net' && state.id === nid) return clearSelection(); state.type = 'net'; state.id = nid; applySelection(); };
+  const selectComponent = cid => { const k = String(cid); if (state.type === 'comp' && state.id === k) return clearSelection(); state.type = 'comp'; state.id = k; applySelection(); };
+  const selectColor = code => { if (state.type === 'color' && state.id === code) return clearSelection(); state.type = 'color'; state.id = code; applySelection(); };
+  window.__selNet = selectNet; window.__selComp = selectComponent; window.__setFocusMode = setFocusMode;
+
+  let zoom = 1, panX = 0, panY = 0, isDrag = false, wasDragging = false, startX = 0, startY = 0;
+  svgEl.addEventListener('click', e => {
+    if (wasDragging) return;
+    const sw = e.target.closest('.legend-swatch'); if (sw) { e.stopPropagation(); return selectColor(sw.dataset.swatch); }
+    const cp = e.target.closest('.component'); if (cp) { e.stopPropagation(); return selectComponent(cp.dataset.comp); }
+    const wr = e.target.closest('.wire-seg'); if (wr) { e.stopPropagation(); return selectNet(wr.dataset.net); }
+    clearSelection();
+  });
+  svgEl.addEventListener('mouseover', e => {
+    const cp = e.target.closest('.component');
+    if (cp) { hoverReadout.textContent = `Component #${cp.dataset.comp}: ${components[cp.dataset.comp]} (click to focus)`; return; }
+    const wr = e.target.closest('.wire-seg');
+    if (wr) { const net = nets[wr.dataset.net]; hoverReadout.textContent = `Wire [${wr.dataset.color}] — ${net.name} • Connects: ${net.comps.map(c=>'#'+c).join(', ')}`; }
+  });
+
+  document.getElementById('btn-mode-dim').onclick = () => setFocusMode('dim');
+  document.getElementById('btn-mode-hide').onclick = () => setFocusMode('hide');
+  btnClear.onclick = clearSelection;
+  document.getElementById('focus-clear-inline').onclick = clearSelection;
+  legendSearch.oninput = filterLegendList;
+  chkLinkedOnly.onchange = filterLegendList;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') clearSelection(); });
+  document.getElementById('btn-toggle-legend').onclick = () => { const lp = document.getElementById('legend-panel'); lp.classList.toggle('hidden'); lp.classList.toggle('flex'); };
+
+  const viewport = document.getElementById('canvas-viewport'), stage = document.getElementById('svg-stage'), zoomReadout = document.getElementById('zoom-readout');
+  const updateTransform = () => { stage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`; zoomReadout.textContent = `${Math.round(zoom*100)}%`; };
+  document.getElementById('btn-zoom-in').onclick = () => { zoom = Math.min(4.5, zoom * 1.25); updateTransform(); };
+  document.getElementById('btn-zoom-out').onclick = () => { zoom = Math.max(0.6, zoom / 1.25); updateTransform(); };
+  document.getElementById('btn-zoom-fit').onclick = () => { zoom = 1; panX = 0; panY = 0; updateTransform(); };
+  viewport.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.max(0.6, Math.min(4.5, zoom * (e.deltaY < 0 ? 1.14 : 1/1.14))); updateTransform(); }, { passive: false });
+  viewport.addEventListener('pointerdown', e => { if (e.button !== 0) return; isDrag = true; wasDragging = false; startX = e.clientX - panX; startY = e.clientY - panY; viewport.classList.add('dragging'); });
+  window.addEventListener('pointermove', e => { if (!isDrag) return; const nx = e.clientX - startX, ny = e.clientY - startY; if (Math.hypot(nx-panX, ny-panY) > 4) wasDragging = true; panX = nx; panY = ny; updateTransform(); });
+  window.addEventListener('pointerup', () => { isDrag = false; viewport.classList.remove('dragging'); setTimeout(() => { wasDragging = false; }, 30); });
+
+  const cleanSVG = () => {
+    const c = svgEl.cloneNode(true);
+    c.setAttribute('width', String(exportWidth)); c.setAttribute('height', String(exportHeight));
+    c.querySelectorAll('.wire-hit').forEach(el => el.remove());
+    const st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    st.textContent = 'text { font-family: Inter, Arial, Helvetica, sans-serif; }';
+    c.insertBefore(st, c.firstChild);
+    return new XMLSerializer().serializeToString(c);
+  };
+  document.getElementById('btn-dl-svg').onclick = () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([cleanSVG()], { type: 'image/svg+xml;charset=utf-8' }));
+    a.download = `${exportName}.svg`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  document.getElementById('btn-dl-png').onclick = () => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = exportWidth * 3; c.height = exportHeight * 3;
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${exportName}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }, 'image/png');
+    };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(cleanSVG());
+  };
+};
+</script>
+</body>
+</html>

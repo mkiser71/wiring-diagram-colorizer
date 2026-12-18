@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>2022–24 125–300 2T Interactive Color Wiring Diagram</title>
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>:root{--background:#f8fafc;--card:#ffffff;--border:#e2e8f0;--foreground:#0f172a;--muted-foreground:#64748b;--primary:#2563eb;--primary-foreground:#ffffff;--accent:#f1f5f9;--placeholder:#94a3b8;}</style>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; }
+  #wiring-svg text { font-family: Inter, system-ui, -apple-system, sans-serif; user-select: none; }
+  .wire-seg { cursor: pointer; transition: opacity 0.16s ease; }
+  .wire-seg:hover .wire-halo { opacity: 0.55; }
+  .wire-seg.is-active .wire-halo { opacity: 0.92; }
+  .component { cursor: pointer; transition: opacity 0.16s ease; }
+  .component:hover .callout-bg { stroke: #2563EB; stroke-width: 2.1; fill: #EFF6FF; }
+  .component.is-primary .callout-bg { fill: #2563EB !important; stroke: #1D4ED8 !important; stroke-width: 2.2 !important; }
+  .component.is-primary .callout-num { fill: #FFFFFF !important; }
+  .component.is-linked .callout-bg { fill: #FEF08A !important; stroke: #CA8A04 !important; stroke-width: 2.0 !important; }
+  .component.is-primary { filter: drop-shadow(0 0 4px rgba(37, 99, 235, 0.55)); }
+  .component.is-linked { filter: drop-shadow(0 0 3.5px rgba(234, 179, 8, 0.55)); }
+  .legend-swatch { cursor: pointer; }
+  .legend-swatch:hover rect { fill: #E2E8F0; }
+  .legend-swatch.is-active rect { fill: #DBEAFE; stroke: #2563EB; stroke-width: 1; }
+
+  /* Focus mode: Dim Others vs Hide Others */
+  svg.has-focus.mode-dim .wire-seg:not(.is-active),
+  svg.has-focus.mode-dim .splice-dot:not(.is-active),
+  svg.has-focus.mode-dim .wlabel:not(.is-active) { opacity: 0.09; pointer-events: auto; }
+  svg.has-focus.mode-dim .component:not(.is-primary):not(.is-linked) { opacity: 0.14; }
+  svg.has-focus.mode-dim .component-frame,
+  svg.has-focus.mode-dim #connectors-layer { opacity: 0.22; }
+
+  svg.has-focus.mode-hide .wire-seg:not(.is-active),
+  svg.has-focus.mode-hide .splice-dot:not(.is-active),
+  svg.has-focus.mode-hide .wlabel:not(.is-active) { opacity: 0; pointer-events: none; }
+  svg.has-focus.mode-hide .component:not(.is-primary):not(.is-linked) { opacity: 0; pointer-events: none; }
+  svg.has-focus.mode-hide .component-frame { opacity: 0.12; }
+  svg.has-focus.mode-hide #connectors-layer { opacity: 0.14; }
+
+  .legend-row { transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease; }
+  .legend-row.is-primary { background: color-mix(in srgb, var(--primary) 16%, transparent); border-color: var(--primary); }
+  .legend-row.is-linked { background: rgba(250, 204, 21, 0.18); border-color: #CA8A04; }
+  .legend-row.is-dimmed { opacity: 0.42; }
+
+  #canvas-viewport { cursor: grab; touch-action: none; }
+  #canvas-viewport.dragging { cursor: grabbing; }
+</style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased flex flex-col h-screen overflow-hidden">
+
+  <!-- Top Header & Controls Bar -->
+  <header class="shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-2.5 h-6 rounded-full bg-red-600 shrink-0"></div>
+      <div class="min-w-0">
+        <h1 class="text-sm font-bold leading-tight truncate">2022–24 125–300 2T Wiring Diagram</h1>
+        <p class="text-xs text-[var(--muted-foreground)] leading-tight hidden sm:block">Click any wire, component (1–50), or color swatch to trace &amp; focus</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+      <!-- Focus Mode Toggle: Dim vs Hide -->
+      <div class="inline-flex rounded-md border border-[var(--border)] bg-[var(--background)] p-0.5" role="group" aria-label="Unselected item visibility">
+        <button id="btn-mode-dim" class="px-2.5 py-1 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition">Dim Others</button>
+        <button id="btn-mode-hide" class="px-2.5 py-1 rounded font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Hide Others</button>
+      </div>
+
+      <!-- Zoom Controls -->
+      <div class="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--background)]">
+        <button id="btn-zoom-out" class="px-2 py-1 hover:bg-[var(--accent)] font-bold" title="Zoom out">&minus;</button>
+        <span id="zoom-readout" class="px-1.5 font-mono tabular-nums text-[var(--muted-foreground)] min-w-[44px] text-center">100%</span>
+        <button id="btn-zoom-in" class="px-2 py-1 hover:bg-[var(--accent)] font-bold" title="Zoom in">+</button>
+        <button id="btn-zoom-fit" class="px-2 py-1 border-l border-[var(--border)] hover:bg-[var(--accent)]" title="Fit diagram">Fit</button>
+      </div>
+
+      <!-- Clear Selection -->
+      <button id="btn-clear" class="hidden px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] font-medium">Clear Focus (Esc)</button>
+
+      <!-- Export Buttons -->
+      <div class="inline-flex items-center gap-1">
+        <button id="btn-dl-png" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] font-medium" title="Save crisp 3x PNG to your computer">PNG</button>
+        <button id="btn-dl-svg" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] font-medium" title="Save scalable vector SVG to your computer">SVG</button>
+      </div>
+
+      <!-- Mobile Legend Toggle -->
+      <button id="btn-toggle-legend" class="lg:hidden px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Legend (50)</button>
+    </div>
+  </header>
+
+  <!-- Active Selection Banner (appears whenever a net, component, or color is selected) -->
+  <div id="focus-bar" class="hidden shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs z-10">
+    <div id="focus-summary" class="flex flex-wrap items-center gap-1.5 min-w-0"></div>
+    <button id="focus-clear-inline" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline shrink-0">Show All</button>
+  </div>
+
+  <!-- Main Side-by-Side Workspace: Diagram (Left) + Component Legend 1-50 (Right) -->
+  <main class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+
+    <!-- Left/Main Diagram Viewport -->
+    <section class="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--background)] relative overflow-hidden">
+      <div id="canvas-viewport" class="flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center p-2">
+        <div id="svg-stage" class="w-full h-full flex items-center justify-center origin-center" style="transform: translate(0px,0px) scale(1);">
+          <div id="svg-host" class="w-full h-full max-w-full max-h-full bg-white rounded-lg border border-[var(--border)] shadow-sm overflow-hidden flex items-center justify-center"></div>
+        </div>
+      </div>
+      <!-- Bottom Hint Strip -->
+      <div class="shrink-0 px-3 py-1 border-t border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+        <span id="hover-readout" class="truncate">Hover a wire or component to inspect &bull; Scroll to zoom &bull; Drag to pan</span>
+        <span class="hidden sm:inline shrink-0">Click background or press <kbd class="px-1 py-0.5 rounded border border-[var(--border)] font-mono">Esc</kbd> to reset</span>
+      </div>
+    </section>
+
+    <!-- Right Component Legend Panel (1-50) always visible side-by-side on desktop -->
+    <aside id="legend-panel" class="hidden lg:flex flex-col w-full lg:w-[340px] xl:w-[380px] shrink-0 bg-[var(--card)] border-t lg:border-t-0 lg:border-l border-[var(--border)] h-[46vh] lg:h-full min-h-0 z-10">
+      <div class="shrink-0 p-2.5 border-b border-[var(--border)] space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-xs font-bold tracking-wide uppercase text-[var(--foreground)]">Component Legend (1–50)</h2>
+          <div class="flex items-center gap-1.5">
+            <label id="linked-only-wrap" class="hidden items-center gap-1 text-xs text-[var(--muted-foreground)] cursor-pointer select-none">
+              <input id="chk-linked-only" type="checkbox" class="accent-[var(--primary)]" />
+              Linked only
+            </label>
+            <span id="legend-count" class="text-xs font-mono text-[var(--muted-foreground)]">50</span>
+          </div>
+        </div>
+        <div class="relative">
+          <input id="legend-search" type="search" placeholder="Search component or # (e.g. 49, fan, ECU)..." class="w-full px-2.5 py-1.5 text-xs rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:ring-1 focus:ring-[var(--primary)]" />
+        </div>
+      </div>
+
+      <!-- Scrollable 1-50 Legend List -->
+      <div id="legend-list" class="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1"></div>
+    </aside>
+  </main>
+
+<script>
+const PALETTE = {
+  Bi:'#FFFFFF', Ve:'#16A34A', Ma:'#92400E', Vi:'#9333EA',
+  Bl:'#2563EB', Ne:'#18181B', Gi:'#FACC15', Rs:'#DC2626',
+  Ar:'#F97316', Az:'#38BDF8', Ro:'#EC4899', Gr:'#B8C2CC'
+};
+const COLOR_NAMES = {
+  Bi:'WHITE', Ve:'GREEN', Ma:'BROWN', Vi:'PURPLE',
+  Bl:'BLUE', Ne:'BLACK', Gi:'YELLOW', Rs:'RED',
+  Ar:'ORANGE', Az:'LIGHT BLUE', Ro:'PINK', Gr:'GREY'
+};
+const EDGE = { Bi:'#334155', Gi:'#A16207', Gr:'#475569', Az:'#0284C7' };
+
+const COMPONENTS = {
+  1:"RIGHT-HAND FRONT TURNING INDICATOR 12V 6W",
+  2:"FRONT BRAKE LIGHT BUTTON",
+  3:"ENGINE STOP BUTTON",
+  4:"START BUTTON",
+  5:"SECOND MAP SWITCH",
+  6:"WHEEL REVOLUTION SENSOR",
+  7:"TURN INDICATORS WARNING LIGHT",
+  8:"ENGINE MALFUNCTION WARNING LIGHT",
+  9:"ADJUST PUSHBUTTON",
+  10:"DASHBOARD",
+  11:"HEADLIGHT TELL TALE LAMP",
+  12:"LEFT TURNING INDICATOR LIGHT",
+  13:"OIL RESERVE WARNING LIGHT",
+  14:"SET PUSHBUTTON",
+  15:"HORN PUSHBUTTON",
+  16:"FLASH-TO-PASS BUTTON",
+  17:"HEADLIGHT SELECTOR",
+  18:"TURN SIGNAL LAMPS SWITCH",
+  19:"LEFT-HAND CONTROL GROUP",
+  20:"LEFT-HAND FRONT TURN INDICATOR 12V 6W",
+  21:"VOLTAGE REGULATOR",
+  22:"ELECTRIC FAN (OPTIONAL)",
+  23:"THERMOSWITCH",
+  24:"UNIT TURN SIGNAL LAMPS",
+  25:"LEFT-HAND REAR TURN INDICATOR (12V 6W BULB)",
+  26:"TAIL LIGHT WITH NUMBER PLATE LIGHT",
+  27:"RIGHT-HAND REAR TURN INDICATOR (12V 6W BULB)",
+  28:"REAR STOP BUTTON",
+  29:"FRAME EARTH WIRE",
+  30:"BATTERY NEGATIVE TERMINAL",
+  31:"LITHIUM 12V 2AH BATTERY",
+  32:"BATTERY POSITIVE TERMINAL",
+  33:"STARTER RELAY",
+  34:"10A FUSE",
+  35:"STARTER MOTOR",
+  36:"DIODES GROUP",
+  37:"CONDENSATOR 4700 µF",
+  38:"OIL PUMP",
+  39:"GENERATOR",
+  40:"PICK-UP SENSOR",
+  41:"ELECTRONIC CONTROL UNIT",
+  42:"COIL",
+  43:"TPS",
+  44:"SPARK PLUG",
+  45:"DIAGNOSTIC SYSTEM CONNECTOR",
+  46:"OIL RESERVE SENSOR",
+  47:"FRAME EARTH",
+  48:"PARKING LIGHT 12V 5W",
+  49:"FRONT HEADLIGHT (12V-35/35W BULB)",
+  50:"12V HORN"
+};
+
+const NETS = {
+  net_rh_turn:{name:"RH Turn Indicators (Ve / Bl)",color:"Ve",comps:[1,7,10,18,19,27]},
+  net_lh_turn:{name:"LH Turn Indicators (Vi / Ar)",color:"Vi",comps:[7,10,12,18,19,20,25]},
+  net_flasher:{name:"Turn Signal Flasher Signal (Gi-Rs / Gi-Ar)",color:"Gi-Rs",comps:[18,19,24]},
+  net_ac_bus:{name:"AC Lighting & Brake Feed Bus (Bi-Bl / Bl / Gi)",color:"Bi-Bl",comps:[2,16,17,19,21,28,39,48]},
+  net_brake_sig:{name:"Brake Light Signal (Gi)",color:"Gi",comps:[2,26,28]},
+  net_low_beam:{name:"Headlight Low Beam (Az / Bi)",color:"Az",comps:[17,19,49]},
+  net_high_beam:{name:"Headlight High Beam & Tell-Tale (Ro / Bl / Gi)",color:"Ro",comps:[10,11,16,17,19,49]},
+  net_parking_lead:{name:"Parking Light Bulb Lead (Ma / Bi-Bl)",color:"Ma",comps:[48]},
+  net_horn:{name:"Horn Switch Circuit (Gr)",color:"Gr",comps:[15,19,50]},
+  net_wheel_spd:{name:"Wheel Revolution Sensor Signal (Bi / Bi-Bl)",color:"Bi",comps:[6,10]},
+  net_oil_res:{name:"Oil Reserve Warning Sensor (Bi-Ve / Gr)",color:"Bi-Ve",comps:[10,13,46]},
+  net_mil:{name:"Engine Malfunction Warning Lamp (Ro-Vi / Vi)",color:"Ro-Vi",comps:[8,10,41]},
+  net_eng_stop:{name:"Engine Stop Circuit (Bi-Ne)",color:"Bi-Ne",comps:[3,41]},
+  net_aux_bine:{name:"Auxiliary 6-Pin to LH Group (Bi-Ne)",color:"Bi-Ne",comps:[19]},
+  net_start_btn:{name:"Start Button to 6-Pin Jumper (Gr-Ar)",color:"Gr-Ar",comps:[4]},
+  net_start_coil:{name:"Starter Relay Control (Bi-Ar)",color:"Bi-Ar",comps:[5,33]},
+  net_map_sw:{name:"Second Map Switch Signal (Gi-Ar / Gi-Rs / Bi)",color:"Gi-Ar",comps:[5,41]},
+  net_stator_bi:{name:"Generator DC Charge Output (Bi)",color:"Bi",comps:[21,39]},
+  net_12v_bus:{name:"+12V Regulated DC Power Bus (Rs)",color:"Rs",comps:[5,10,21,22,24,26,36,37,41,45,50]},
+  net_grne_sw:{name:"Fused +12V / Relay & Oil Pump Feed (Gr-Ne)",color:"Gr-Ne",comps:[33,34,36,38,45]},
+  net_oil_pump:{name:"Oil Pump ECU Control (Rs-Bl)",color:"Rs-Bl",comps:[38,41]},
+  net_diag_rogi:{name:"Diagnostic Interface Line 1 (Ro-Gi)",color:"Ro-Gi",comps:[41,45]},
+  net_diag_gine:{name:"Diagnostic Interface Line 2 (Gi-Ne)",color:"Gi-Ne",comps:[41,45]},
+  net_coil_bibl:{name:"Ignition Coil Primary Trigger (Bi-Bl)",color:"Bi-Bl",comps:[41,42,44]},
+  net_coil_ma:{name:"Ignition Coil Ground/Return (Ma)",color:"Ma",comps:[41,42,44]},
+  net_tps_gi:{name:"TPS Reference +5V (Gi)",color:"Gi",comps:[41,43]},
+  net_tps_bi:{name:"TPS Wiper Signal (Bi)",color:"Bi",comps:[41,43]},
+  net_gen_ners:{name:"Generator Ignition Charge 1 (Ne-Rs)",color:"Ne-Rs",comps:[39,41]},
+  net_gen_rsbi:{name:"Generator Ignition Charge 2 (Rs-Bi)",color:"Rs-Bi",comps:[39,41]},
+  net_pick_ve:{name:"Pick-Up Sensor Signal 1 (Ve)",color:"Ve",comps:[40,41]},
+  net_pick_rs:{name:"Pick-Up Sensor Signal 2 (Rs)",color:"Rs",comps:[40,41]},
+  net_batt_pos:{name:"Battery Positive Main Cable (Rs)",color:"Rs",comps:[31,32,33,34]},
+  net_batt_neg:{name:"Battery Negative to Frame Earth (Ne)",color:"Ne",comps:[29,30,31]},
+  net_starter_m:{name:"Starter Relay to Starter Motor (Ne)",color:"Ne",comps:[33,35]},
+  net_fan_pwr:{name:"Electric Fan Power Lead (Gr-Ne)",color:"Gr-Ne",comps:[22]},
+  net_fan_thermo:{name:"Electric Fan Thermoswitch Loop (Ne)",color:"Ne",comps:[22,23]},
+  net_6p_rs:{name:"6-Pin Aux Red Wire (Rs)",color:"Rs",comps:[47]},
+  net_6p_biar:{name:"6-Pin Aux White/Orange Wire (Bi-Ar)",color:"Bi-Ar",comps:[4,47]},
+  net_gnd:{name:"Main Ground / Earth Network (Ne / Ve)",color:"Ne",comps:[1,3,4,6,10,15,19,20,21,22,25,26,27,37,41,43,45,46,47,48,49]}
+};
+
+// Component parent/group relationships for intuitive highlighting (e.g. clicking #9 or #14 highlights #10 dashboard)
+const COMP_GROUPS = {
+  7:[10], 8:[10], 9:[10], 11:[10], 12:[10], 13:[10], 14:[10],
+  10:[7,8,9,11,12,13,14],
+  15:[19], 16:[19], 17:[19], 18:[19],
+  19:[15,16,17,18],
+  30:[31], 32:[31], 31:[30,32],
+  34:[33], 33:[34]
+};
+
+const WIRES = [
+["Ve","net_rh_turn",[332,81.5,432.4,81.5]],["Ve","net_rh_turn",[432.4,81.5,432.4,283.4,659.8,283.4,659.8,460.5,801,460.5]],["Ne","net_gnd",[332,93.7,428.4,93.7,428.4,297.5,601,297.5,601,406,545,406]],["Bl","net_ac_bus",[342,114.4,424.1,114.4,424.1,336,695,336]],["Gi","net_brake_sig",[342,123.6,419.5,123.6,419.5,444,801,444]],["Bi-Ne","net_aux_bine",[336,143.4,414.8,143.4,414.8,525.7,355,525.7]],["Ne","net_gnd",[336,152.5,390,152.5,409.5,152.5,409.5,319.4,582.1,319.4,582.3,389,545,389.1]],["Rs","net_6p_rs",[336,161.7,399.6,161.7,399.6,306.6,596.4,306.6,596.4,401.5,545,401.5]],["Bi-Ar","net_6p_biar",[336,170.7,393.5,170.7,393.5,311,591.5,311,591.5,397.7,545,397.7]],["Gr-Ar","net_start_btn",[336,179.5,381,179.5,381,233.1,338,233.1]],["Ne","net_gnd",[336,187.8,370,187.8,376.3,187.8,376.2,354.4,563.4,354.4,563.3,371.6,545,371.8]],["Bi-Ar","net_6p_biar",[329,170.7,318.5,170.7,318.5,179.5,329,179.5]],["Bi-Ne","net_eng_stop",[338,212.4,405.1,212.4,405.1,278.3,657.4,278.3,657.4,245]],["Ne","net_gnd",[338,223,378,223,387.6,223,387.6,344.6,572.5,344.6,572.5,380.4,545,380.4]],["Ne","net_gnd",[338,243.4,370,243.5,381.5,243.4,381.5,349.5,567.9,349.5,567.9,376.1,545,376.1]],["Gi-Ar","net_map_sw",[323,273.5,616.2,273.5,616.2,243]],["Bi-Ar","net_start_coil",[323,281.6,405.1,281.6,405.1,302.5,625,302.5,625,245]],["Rs","net_12v_bus",[323,289.8,370.4,289.8,370.4,449.2,606.4,449.2,606.4,519]],["Ne","net_gnd",[324,314.9,586.8,314.9,586.8,393.4,545,393.4]],["Bi","net_wheel_spd",[324,331.3,404.5,331.3,404.5,428,325,428]],["Bi-Ve","net_oil_res",[325,387.7,409.5,387.7,409.5,322.6,631,322.6,631,245]],["Ro-Vi","net_mil",[325,397.5,375,397.5,428.3,397.5,428.3,326.5,637.7,326.5,637.7,244.5]],["Vi","net_lh_turn",[325,406.3,428.3,406.3,428.3,658.1,355,658.1]],["Ve","net_rh_turn",[325,414.5,424.1,414.5,424.1,639.7,355,639.7]],["Ne","net_gnd",[325,437.4,454.4,437.4,454.4,364,534,364,534,400.5]],["Rs","net_12v_bus",[325,452.4,602.4,452.4,602.4,519]],["Ne","net_gnd",[325,461.5,597.4,461.5,597.4,435,545.5,435]],["Ro","net_high_beam",[325,469.8,375,470,453.5,470,453.5,617.5,354.5,617.5]],["Gr","net_horn",[355,544.2,437.5,544.2,437.5,78]],["Ne","net_gnd",[355,562.4,449.6,562.4,449.6,359.3,558.4,359.3,558.4,367.6,545,367.6]],["Bi-Bl","net_ac_bus",[355,580.4,445.4,580.4,445.4,340.5,695,340.5]],["Az","net_low_beam",[355,598.5,431.7,598.5,431.7,331.2,490.2,331.2,490.2,159]],["Ro","net_high_beam",[355,607.6,440.8,607.6,440.8,288.2,526.5,288.2,526.5,159]],["Gi-Rs","net_flasher",[355,630.5,467,630.5,467,471.4,545.3,471.4,545.3,523]],["Ve","net_rh_turn",[355,648.9,457.9,648.9,457.9,467.3,801,467.3]],["Vi","net_lh_turn",[355,667.1,478,667.1,478,476.4,801,476.4]],["Ne","net_gnd",[430,680.6,487.5,680.6,487.5,457,592.8,457,592.8,439.6,545.5,439.6]],["Vi","net_lh_turn",[430,691.6,496.2,691.6,496.2,482.4,801,482.4]],["Rs","net_12v_bus",[446.4,78,446.4,293,610.5,293,610.5,519]],["Ne","net_gnd",[508.4,159,508.4,331.3,577.4,331.3,577.4,384.5,545,384.5]],["Bi-Bl","net_ac_bus",[549.4,155,549.4,288.2,655.3,288.2,655.3,331.3,695,331.3]],["Ne","net_gnd",[605.6,118,605.6,411,545,411]],["Rs","net_12v_bus",[554.5,523,554.5,471.5,598,471.5,598,519]],["Gi-Ar","net_map_sw",[616,234,616,146.8,1006.5,146.8,1006.5,107]],["Bi-Ve","net_oil_res",[631,232,631,108]],["Ro-Vi","net_mil",[637.7,232,637.7,153.4,1034.4,153.4,1034.4,107]],["Ne","net_gnd",[644.5,232,644.5,140.1,675.4,140.1,675.4,108.5]],["Ne","net_gnd",[644.5,245,644.5,415.5,545.5,415.5]],["Rs","net_12v_bus",[650.9,232,650.9,194,678.5,194]],["Rs","net_12v_bus",[650.8,245,650.8,471.8,620.4,471.8,620.4,519]],["Bi-Ne","net_eng_stop",[657.4,232,657.4,160.4,1043.5,160.4,1043.5,107]],["Ne","net_gnd",[640.1,108,640.1,133.5,671.4,133.5,671.4,108.5]],["Ne","net_gnd",[723,86,723,115.5,696.4,115.5,696.4,108.5]],["Ne","net_gnd",[736.3,86,736.3,121.4,692.4,121.4,692.4,108.5]],["Rs","net_12v_bus",[745.2,86,745.2,180.4,689.5,180.4]],["Gr-Ne","net_grne_sw",[753.5,86,753.5,206.8]],["Ro-Gi","net_diag_rogi",[762.9,86,762.9,121.4,997.5,121.4,997.5,107]],["Gi-Ne","net_diag_gine",[772,86,772,115.5,988.6,115.5,988.6,107]],["Bi-Bl","net_coil_bibl",[932,62.7,975,62.7]],["Ma","net_coil_ma",[932,71,975,71]],["Gi","net_tps_gi",[861,82.2,975,82.2]],["Bi","net_tps_bi",[861,89,975,89]],["Ne","net_gnd",[861,95.5,901.4,95.5,901.4,126.9,688,126.9,688,108.5]],["Ne","net_gnd",[975,95.5,910,95.5,910,133.4,683.6,133.4,683.6,108.5]],["Rs","net_12v_bus",[1015.4,107,1015.4,186.6,689.5,186.6]],["Rs-Bl","net_oil_pump",[1025.4,107,1025.4,207.4,1000.1,207.4,1000.1,235]],["Bi","net_stator_bi",[934,166.6,850,166.6,664.4,166.6,664.3,577.6]],["Bi","net_stator_bi",[945,166.6,1043.5,166.6,1043.5,223.7]],["Gi","net_ac_bus",[934,173.5,669,173.5,669,326.4,695,326.4]],["Gi","net_ac_bus",[945,173.5,1034,173.5,1034,227]],["Ne-Rs","net_gen_ners",[1052.4,107,1052.4,179]],["Rs-Bi","net_gen_rsbi",[1061.4,107,1061.4,179]],["Ve","net_pick_ve",[1070.5,107,1070.5,179]],["Rs","net_pick_rs",[1079.5,107,1079.5,179]],["Ne-Rs","net_gen_ners",[1052.4,194,1052.4,219]],["Rs-Bi","net_gen_rsbi",[1061.4,194,1061.4,220]],["Ve","net_pick_ve",[1070.5,194,1070.5,221]],["Rs","net_pick_rs",[1079.5,194,1079.5,226]],["Rs","net_12v_bus",[897.5,229,897.5,194,689.5,194]],["Ne","net_gnd",[909.2,229,909.2,140.1,679.6,140.1,679.6,108.5]],["Gr-Ne","net_grne_sw",[753.5,206.8,990.6,206.8,990.6,235]],["Gr-Ne","net_grne_sw",[753.5,206.8,753.5,282.5,766,282.5]],["Gr-Ne","net_grne_sw",[753.5,206.8,679.4,206.8,679.4,307.5,766,307.5]],["Gr-Ne","net_grne_sw",[753.5,206.5,761.5,214,797,214,797,229]],["Gr-Ne","net_grne_sw",[785.6,229,785.6,221.4,808.5,221.4,808.5,229]],["Rs","net_12v_bus",[689.5,200.6,830.7,200.6,830.7,221.4]],["Rs","net_12v_bus",[819.3,229,819.3,221.4,842.4,221.4,842.4,229]],["Rs","net_12v_bus",[830.8,221.4,830.8,229]],["Ne","net_starter_m",[724,293,762,293]],["Rs","net_batt_pos",[801,293,917.5,293,917.5,299]],["Ne","net_batt_neg",[942.5,299,942.5,292.8,984.5,292.8,984.5,315]],["Bi-Ar","net_start_coil",[799,307.5,801,307.5,801,322.1,673.6,322.1,673.6,207.4,625,207.4,625,232]],["Ne","net_gnd",[646.1,577,646.1,430.4,545.5,430.4]],["Rs","net_12v_bus",[655.3,577,655.3,493.6,628.6,493.6,628.6,519]],["Bl","net_ac_bus",[673.4,577,673.4,345.4,695,345.4]],["Ne","net_gnd",[646.1,591,646.1,616]],["Rs","net_12v_bus",[655.3,591,655.3,616]],["Bi","net_stator_bi",[664.4,591,664.4,616]],["Bl","net_ac_bus",[673.4,591,673.4,616]],["Bl","net_ac_bus",[801,412,679.4,412,679.4,349.5,695,349.5]],["Gi","net_brake_sig",[801,421.3,679.4,421.3,679.4,439.4,801,439.4]],["Rs","net_12v_bus",[801,435,615.4,435,615.4,519]],["Ne","net_gnd",[801,453.3,668.5,453.3,668.5,420.4,545.5,420.4]],["Bl","net_ac_bus",[816,412,845.5,412,845.5,392.5]],["Gi","net_brake_sig",[816,421.3,854.5,421.3,854.5,392.5]],["Rs","net_12v_bus",[765.4,510,765.4,487.6,624.4,487.6,624.4,519]],["Ne","net_gnd",[774.3,510,774.3,471.7,655.1,471.7,655.1,425.4,545.5,425.4]],["Gr-Ne","net_fan_pwr",[765.4,528,765.4,574]],["Gr-Ne","net_fan_pwr",[765.4,588,765.4,603]],["Ne","net_fan_thermo",[774.4,528,774.4,559.1,849.7,559.1,849.7,601]],["Ne","net_fan_thermo",[839.8,601,839.8,569,786.5,569,786.5,574]],["Ne","net_fan_thermo",[786.5,588,786.5,661.5,765.4,661.5,765.4,652]],["Ve","net_rh_turn",[816,462.4,880.5,462.4,880.5,382.4,1018,382.4]],["Ne","net_gnd",[894,453.3,894,392.6,1018,392.6]],["Gi","net_brake_sig",[816,444,886.4,444,886.4,425.7,932,425.7]],["Rs","net_12v_bus",[816,435,932,435]],["Ne","net_gnd",[816,453.3,894,453.3]],["Ne","net_gnd",[894,453.3,911,444.5,932,444.5]],["Gi","net_brake_sig",[951,425.8,988,425.8,988,417.5,1000,417.5]],["Rs","net_12v_bus",[951,435.3,1000,435.3]],["Ne","net_gnd",[951,444.5,1034.5,444.5,1034.5,427,1025,427]],["Ne","net_gnd",[894,453.3,894,470.2,1018,470.2]],["Vi","net_lh_turn",[816,480.6,1018,480.6]],["Bi","net_low_beam",[490.4,142,490.4,108]],["Ve","net_gnd",[508.4,142,508.4,81]],["Ve","net_gnd",[508.4,81,490.4,81,490.4,85.5]],["Ve","net_gnd",[508.4,81,526.4,81,526.4,85.5]],["Ve","net_gnd",[508.4,81,508.4,77,549.4,77,549.4,88.5]],["Bl","net_high_beam",[526.4,142,526.4,108]],["Ma","net_parking_lead",[549.4,146,549.4,104]],["Bi-Ve","net_oil_res",[631,95,631,86]],["Ne","net_gnd",[640.5,95,640.5,86]],["Gi","net_tps_gi",[848,82.3,835.5,82.3,835.5,85]],["Bi","net_tps_bi",[848,88.5,841,88.5]],["Ne","net_gnd",[848,95.5,821.5,95.5,821.5,88.5,825,88.5]],["Ve","net_rh_turn",[315,81.5,326,81.5]],["Ne","net_gnd",[292,81.5,288.5,81.5,288.5,93.7,326,93.7]],["Bl","net_ac_bus",[294,114.4,328,114.4]],["Gi","net_brake_sig",[294,123.8,328,123.8]],["Bi-Ne","net_eng_stop",[284,212.4,321,212.4]],["Ne","net_gnd",[284,222.7,321,222.7]],["Gr-Ar","net_start_btn",[284,233.1,321,233.1]],["Ne","net_gnd",[284,243.2,321,243.2]],["Bi","net_map_sw",[263,273.5,304,273.5]],["Ne","net_start_coil",[263,281.6,304,281.6]],["Rs","net_12v_bus",[263,289.8,304,289.8]],["Ne","net_gnd",[286,314.6,305,314.6]],["Bi","net_wheel_spd",[286,322.6,299.5,322.6,299.5,331.3,305,331.3]],["Gr","net_oil_res",[287.5,387.7,312,387.7]],["Vi","net_mil",[287.5,397,312,397]],["Ar","net_lh_turn",[287.5,406.2,312,406.2]],["Bl","net_rh_turn",[287.5,414.5,312,414.5]],["Bi-Bl","net_wheel_spd",[287.5,427.7,312,427.7]],["Bi-Ne","net_gnd",[287.5,437.5,312,437.5]],["Rs","net_12v_bus",[287.5,452.3,312,452.3]],["Ne","net_gnd",[287.5,461.5,312,461.5]],["Gi","net_high_beam",[287.5,469.7,312,469.7]],["Gr","net_horn",[265,544,335,544]],["Ne","net_gnd",[265,562.4,335,562.4]],["Bi-Bl","net_ac_bus",[281,580.4,335,580.4]],["Az","net_low_beam",[281,606.6,299,606.6,299,598.6,335,598.6]],["Ro","net_high_beam",[281,617.5,335,617.5]],["Gi-Rs","net_flasher",[267,630.5,335,630.5]],["Ve","net_rh_turn",[282,648.9,335,648.9]],["Vi","net_lh_turn",[282,667.1,335,667.1]],["Ne","net_gnd",[422,680.6,390,680.6,390,691.6,394,691.6]],["Vi","net_lh_turn",[414,691.6,422,691.6]],["Ve","net_rh_turn",[1030,382.4,1039,382.4]],["Ne","net_gnd",[1030,392.6,1068.5,392.6,1068.5,382.4,1062,382.4]],["Ne","net_gnd",[1030,470.2,1071.4,470.2,1071.4,480.6,1064.5,480.6]],["Vi","net_lh_turn",[1030,480.6,1042,480.6]],["Ne","net_gnd",[544.5,367.5,535.5,400.5]],["Ne","net_gnd",[544.5,371.6,535.5,400.5]],["Ne","net_gnd",[544.5,376,535.5,400.5]],["Ne","net_gnd",[544.5,380.4,535.5,400.5]],["Ne","net_gnd",[544.5,384.5,535.5,400.5]],["Ne","net_gnd",[544.5,389,535.5,400.5]],["Ne","net_gnd",[544.5,393.4,535.5,400.5]],["Bi-Ar","net_6p_biar",[544.5,398,535.5,400.5]],["Rs","net_6p_rs",[544.5,401.6,535.5,400.5]],["Ne","net_gnd",[544.5,406,535.5,400.5]],["Ne","net_gnd",[544.5,411,535.5,400.5]],["Ne","net_gnd",[545.5,415.5,535.5,400.5]],["Ne","net_gnd",[545.5,420.5,535.5,400.5]],["Ne","net_gnd",[545.5,425.4,535.5,400.5]],["Ne","net_gnd",[545.5,430.4,535.5,400.5]],["Ne","net_gnd",[545.5,435,535.5,400.5]],["Ne","net_gnd",[545.5,439.6,535.5,400.5]],["Rs","net_12v_bus",[597.9,519,613.5,526.5]],["Rs","net_12v_bus",[602.4,519,613.5,526.5]],["Rs","net_12v_bus",[606.4,519,613.5,526.5]],["Rs","net_12v_bus",[610.5,519,613.5,526.5]],["Rs","net_12v_bus",[615.4,519,613.5,526.5]],["Rs","net_12v_bus",[620.4,519,613.5,526.5]],["Rs","net_12v_bus",[624.4,519,613.5,526.5]],["Rs","net_12v_bus",[628.6,519,613.5,526.5]],["Gi","net_ac_bus",[695,326.5,707.5,340.5]],["Bi-Bl","net_ac_bus",[695,331.3,707.5,340.5]],["Bl","net_ac_bus",[695,336,707.5,340.5]],["Bi-Bl","net_ac_bus",[695,340.5,707.5,340.5]],["Bl","net_ac_bus",[695,345.4,707.5,340.5]],["Bl","net_ac_bus",[695,349.5,707.5,340.5]],["Ne","net_gnd",[671.4,108.5,681.5,100.5]],["Ne","net_gnd",[675.4,108.5,681.5,100.5]],["Ne","net_gnd",[679.6,108.5,681.5,100.5]],["Ne","net_gnd",[683.6,108.5,681.5,100.5]],["Ne","net_gnd",[688,108.5,681.5,100.5]],["Ne","net_gnd",[692.4,108.5,681.5,100.5]],["Ne","net_gnd",[696.8,108.5,681.5,100.5]],["Rs","net_12v_bus",[689.5,180.4,678.5,194]],["Rs","net_12v_bus",[689.5,186.6,678.5,194]],["Rs","net_12v_bus",[689.5,194,678.5,194]],["Rs","net_12v_bus",[689.5,200.6,678.5,194]],["Ro","net_high_beam",[345.5,617.5,350.5,607.6,362,607.6]],["Ve","net_rh_turn",[345.5,648.9,350.5,639.7,362,639.7]],["Vi","net_lh_turn",[345.5,667.1,350.5,658.2,362,658.2]],["Gi","net_brake_sig",[795,439.4,801,444]],["Ve","net_rh_turn",[795,460.5,801,462.4]],["Vi","net_lh_turn",[795,476.4,801,480.6]],["Ve","net_rh_turn",[795,467.3,801,462.4]],["Vi","net_lh_turn",[795,482.4,801,480.6]]
+];
+
+// Wire labels: [x, y, text, stacked(0/1), compact(0/1), netId]
+const WLABELS = [
+  [344,81.5,"Ve",0,0,"net_rh_turn"],[344,93.7,"Ne",0,0,"net_gnd"],
+  [352,114.4,"Bl",0,0,"net_ac_bus"],[352,123.7,"Gi",0,0,"net_brake_sig"],
+  [357,143.5,"Bi-Ne",0,0,"net_aux_bine"],[357,152.5,"Ne",0,0,"net_gnd"],[357,161.7,"Rs",0,0,"net_6p_rs"],
+  [357,170.7,"Bi-Ar",0,0,"net_6p_biar"],[357,179.5,"Gr-Ar",0,0,"net_start_btn"],[357,187.9,"Ne",0,0,"net_gnd"],
+  [356,212.4,"Bi-Ne",0,0,"net_eng_stop"],[356,222.7,"Ne",0,0,"net_gnd"],
+  [356,233.1,"Gr-Ar",0,0,"net_start_btn"],[356,243.2,"Ne",0,0,"net_gnd"],
+  [294,273.5,"Bi",0,0,"net_map_sw"],[294,281.6,"Ne",0,0,"net_start_coil"],[294,289.8,"Rs",0,0,"net_12v_bus"],
+  [341,273.5,"Gi-Rs",0,0,"net_map_sw"],[341,281.6,"Ne",0,0,"net_start_coil"],[341,289.8,"Rs",0,0,"net_12v_bus"],
+  [341,314.8,"Ne",0,0,"net_gnd"],[341,331.3,"Bi",0,0,"net_wheel_spd"],
+  [300,387.7,"Gr",0,0,"net_oil_res"],[300,397.2,"Vi",0,0,"net_mil"],[300,406.2,"Ar",0,0,"net_lh_turn"],[300,414.5,"Bl",0,0,"net_rh_turn"],
+  [300,427.8,"Bi-Bl",0,0,"net_wheel_spd"],[300,437.4,"Bi-Ne",0,0,"net_gnd"],
+  [300,452.3,"Rs",0,0,"net_12v_bus"],[300,461.5,"Ne",0,0,"net_gnd"],[300,469.8,"Gi",0,0,"net_high_beam"],
+  [342,387.7,"Bi-Ve",0,0,"net_oil_res"],[342,397.2,"Ro-Vi",0,0,"net_mil"],[342,406.2,"Vi",0,0,"net_lh_turn"],[342,414.5,"Ve",0,0,"net_rh_turn"],
+  [340,427.8,"Bi",0,0,"net_wheel_spd"],[340,437.4,"Ne",0,0,"net_gnd"],
+  [340,452.3,"Rs",0,0,"net_12v_bus"],[340,461.5,"Ne",0,0,"net_gnd"],[340,469.8,"Ro",0,0,"net_high_beam"],
+  [316,544.1,"Gr",0,0,"net_horn"],[316,562.4,"Ne",0,0,"net_gnd"],[316,580.4,"Bi-Bl",0,0,"net_ac_bus"],
+  [316,598.6,"Az",0,0,"net_low_beam"],[316,617.5,"Ro",0,0,"net_high_beam"],
+  [316,630.5,"Gi-Rs",0,0,"net_flasher"],[316,648.9,"Ve",0,0,"net_rh_turn"],[316,667.1,"Vi",0,0,"net_lh_turn"],
+  [372,525.7,"Bi-Ne",0,0,"net_aux_bine"],[370,544.1,"Gr",0,0,"net_horn"],[370,562.4,"Ne",0,0,"net_gnd"],
+  [372,580.4,"Bi-Bl",0,0,"net_ac_bus"],[370,598.6,"Az",0,0,"net_low_beam"],[370,607.6,"Ro",0,0,"net_high_beam"],[370,617.5,"Ro",0,0,"net_high_beam"],
+  [372,630.5,"Gi-Rs",0,0,"net_flasher"],[370,639.7,"Ve",0,0,"net_rh_turn"],[370,648.9,"Ve",0,0,"net_rh_turn"],
+  [370,658.2,"Vi",0,0,"net_lh_turn"],[370,667.1,"Vi",0,0,"net_lh_turn"],
+  [439,680.6,"Ne",0,0,"net_gnd"],[439,691.6,"Vi",0,0,"net_lh_turn"],
+  [436,81.5,"Gr",0,1,"net_horn"],[447.8,81.5,"Rs",0,1,"net_12v_bus"],
+  [490.4,127,"Bi",0,0,"net_low_beam"],[508.4,127,"Ve",0,0,"net_gnd"],[526.4,127,"Bl",0,0,"net_high_beam"],[549.4,127,"Ma",0,0,"net_parking_lead"],
+  [490.4,172,"Az",0,0,"net_low_beam"],[508.4,172,"Ne",0,0,"net_gnd"],[526.4,172,"Ro",0,0,"net_high_beam"],[549.4,173,"Bi\nBl",1,0,"net_ac_bus"],
+  [605.6,124,"Ne",0,0,"net_gnd"],[627.5,117,"Bi\nVe",1,1,"net_oil_res"],[643.5,117,"Ne",0,1,"net_gnd"],
+  [523,400.5,"Ne",0,0,"net_gnd"],[614,535,"Rs",0,0,"net_12v_bus"],[721,340.5,"Bi-Bl",0,0,"net_ac_bus"],
+  [681.5,92,"Ne",0,0,"net_gnd"],[671,187,"Rs",0,0,"net_12v_bus"],
+  [614.5,220,"Gi\nAr",1,1,"net_map_sw"],[631,220,"Bi\nVe",1,1,"net_oil_res"],[644.5,220,"Ne",0,1,"net_gnd"],[658.5,220,"Bi\nNe",1,1,"net_eng_stop"],
+  [614.5,256,"Gi\nAr",1,1,"net_map_sw"],[625,256,"Bi\nAr",1,1,"net_start_coil"],[637.7,256,"Ro\nVi",1,1,"net_mil"],[650,256,"Rs",0,1,"net_12v_bus"],[659.5,256,"Bi\nNe",1,1,"net_eng_stop"],
+  [723,94,"Ne",0,1,"net_gnd"],[735.5,94,"Ne",0,1,"net_gnd"],[745,94,"Rs",0,1,"net_12v_bus"],
+  [754,96,"Gr\nNe",1,1,"net_grne_sw"],[763.5,96,"Ro\nGi",1,1,"net_diag_rogi"],[773.5,96,"Gi\nNe",1,1,"net_diag_gine"],
+  [873,82.3,"Gi",0,1,"net_tps_gi"],[873,89,"Bi",0,1,"net_tps_bi"],[873,95.5,"Ne",0,1,"net_gnd"],
+  [951,62.7,"Bi-Bl",0,1,"net_coil_bibl"],[951,71,"Ma",0,1,"net_coil_ma"],
+  [962,82.3,"Gi",0,1,"net_tps_gi"],[962,89,"Bi",0,1,"net_tps_bi"],[962,95.5,"Ne",0,1,"net_gnd"],
+  [1005.5,124,"Gi\nAr",1,1,"net_map_sw"],[1015.4,120,"Rs",0,1,"net_12v_bus"],[1025.4,124,"Rs\nBl",1,1,"net_oil_pump"],[1034.6,124,"Ro\nVi",1,1,"net_mil"],[1044.2,124,"Bi\nNe",1,1,"net_eng_stop"],
+  [924,166.6,"Bi",0,1,"net_stator_bi"],[957,166.6,"Bi",0,1,"net_stator_bi"],
+  [924,173.5,"Gi",0,1,"net_ac_bus"],[957,173.5,"Gi",0,1,"net_ac_bus"],
+  [1051.5,163,"Ne\nRs",1,1,"net_gen_ners"],[1061.4,163,"Rs\nBi",1,1,"net_gen_rsbi"],[1071,163,"Ve",0,1,"net_pick_ve"],[1080.5,163,"Rs",0,1,"net_pick_rs"],
+  [988.5,223,"Gr\nNe",1,1,"net_grne_sw"],[1002,223,"Rs\nBl",1,1,"net_oil_pump"],
+  [897,221,"Rs",0,0,"net_12v_bus"],[910,221,"Ne",0,0,"net_gnd"],
+  [831,214,"Rs",0,0,"net_12v_bus"],[726,206.8,"Gr-Ne",0,0,"net_grne_sw"],
+  [742,293,"Ne",0,0,"net_starter_m"],[741,307.5,"Gr-Ne",0,0,"net_grne_sw"],[741,322.1,"Bi-Ar",0,0,"net_start_coil"],
+  [889,293,"Rs",0,0,"net_batt_pos"],[963,292.8,"Ne",0,0,"net_batt_neg"],
+  [543.5,508,"Gi\nAr",1,1,"net_flasher"],[556,508,"Rs",0,1,"net_12v_bus"],
+  [645.2,567,"Ne",0,1,"net_gnd"],[654.8,567,"Rs",0,1,"net_12v_bus"],[664.4,567,"Bi",0,1,"net_stator_bi"],[674,567,"Bl",0,1,"net_ac_bus"],
+  [764,502,"Rs",0,1,"net_12v_bus"],[776,502,"Ne",0,1,"net_gnd"],
+  [763.8,541,"Gr\nNe",1,1,"net_fan_pwr"],[776.5,541,"Ne",0,1,"net_fan_thermo"],[839.8,586,"Ne",0,1,"net_fan_thermo"],
+  [790,412,"Bl",0,0,"net_ac_bus"],[790,421.3,"Gi",0,0,"net_brake_sig"],
+  [844.5,402,"Bl",0,1,"net_ac_bus"],[855.5,402,"Gi",0,1,"net_brake_sig"],
+  [790,435,"Rs",0,0,"net_12v_bus"],[790,444,"Gi",0,0,"net_brake_sig"],[790,453.3,"Ne",0,0,"net_gnd"],
+  [790,460.5,"Ve",0,1,"net_rh_turn"],[790,467.3,"Ve",0,1,"net_rh_turn"],[790,476.4,"Vi",0,1,"net_lh_turn"],[790,482.8,"Vi",0,1,"net_lh_turn"],
+  [827,435,"Rs",0,0,"net_12v_bus"],[827,444,"Gi",0,0,"net_brake_sig"],[827,453.3,"Ne",0,0,"net_gnd"],
+  [827,462.4,"Ve",0,0,"net_rh_turn"],[827,480.6,"Vi",0,0,"net_lh_turn"],
+  [923,425.7,"Gi",0,0,"net_brake_sig"],[923,435,"Rs",0,0,"net_12v_bus"],[923,444.5,"Ne",0,0,"net_gnd"],
+  [963,425.7,"Gi",0,0,"net_brake_sig"],[963,435,"Rs",0,0,"net_12v_bus"],[963,444.5,"Ne",0,0,"net_gnd"],
+  [1010,382.4,"Ve",0,0,"net_rh_turn"],[1010,392.6,"Ne",0,0,"net_gnd"],
+  [1010,470.3,"Ne",0,0,"net_gnd"],[1010,480.6,"Vi",0,0,"net_lh_turn"]
+];
+
+// =====================================================================
+// PURE-VECTOR SVG BUILDER (identical to our verified high-res diagram)
+// =====================================================================
+function bulb(cx, cy, r=10.5) {
+  const d = (r * 0.707).toFixed(2);
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="#0F172A" stroke-width="1.5"/>` +
+         `<line x1="${cx-d}" y1="${cy-d}" x2="${cx+ +d}" y2="${cy+ +d}" stroke="#0F172A" stroke-width="1.4"/>` +
+         `<line x1="${cx-d}" y1="${cy+ +d}" x2="${cx+ +d}" y2="${cy-d}" stroke="#0F172A" stroke-width="1.4"/>`;
+}
+function gnd(cx, cy, s=1, up=false) {
+  const k = up ? -1 : 1;
+  return `<line x1="${cx}" y1="${cy}" x2="${cx}" y2="${(cy+5*s*k).toFixed(1)}" stroke="#0F172A" stroke-width="1.5"/>` +
+         `<line x1="${(cx-9*s).toFixed(1)}" y1="${(cy+5*s*k).toFixed(1)}" x2="${(cx+9*s).toFixed(1)}" y2="${(cy+5*s*k).toFixed(1)}" stroke="#0F172A" stroke-width="1.6"/>` +
+         `<line x1="${(cx-6*s).toFixed(1)}" y1="${(cy+8.5*s*k).toFixed(1)}" x2="${(cx+6*s).toFixed(1)}" y2="${(cy+8.5*s*k).toFixed(1)}" stroke="#0F172A" stroke-width="1.5"/>` +
+         `<line x1="${(cx-3*s).toFixed(1)}" y1="${(cy+12*s*k).toFixed(1)}" x2="${(cx+3*s).toFixed(1)}" y2="${(cy+12*s*k).toFixed(1)}" stroke="#0F172A" stroke-width="1.4"/>`;
+}
+function pinH(cx, cy) {
+  return `<path d="M ${(cx-3.2).toFixed(1)},${(cy-2.4).toFixed(1)} A 2.6,2.6 0 0 1 ${(cx-3.2).toFixed(1)},${(cy+2.4).toFixed(1)}" fill="none" stroke="#0F172A" stroke-width="1.2"/>` +
+         `<circle cx="${(cx+1.6).toFixed(1)}" cy="${cy}" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>`;
+}
+function pinV(cx, cy) {
+  return `<path d="M ${(cx-2.4).toFixed(1)},${(cy-2.8).toFixed(1)} A 2.6,2.6 0 0 0 ${(cx+2.4).toFixed(1)},${(cy-2.8).toFixed(1)}" fill="none" stroke="#0F172A" stroke-width="1.2"/>` +
+         `<circle cx="${cx}" cy="${(cy+1.6).toFixed(1)}" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>`;
+}
+function hConn(x, y, w, h, ys) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5" fill="#fff" stroke="#334155" stroke-width="1.3"/>` +
+         ys.map(py => pinH(x + w/2, py)).join('');
+}
+function vConn(x, y, w, h, xs) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5" fill="#fff" stroke="#334155" stroke-width="1.3"/>` +
+         xs.map(px => pinV(px, y + h/2)).join('');
+}
+function callout(num, cx, cy, lx, ly) {
+  const leader = lx !== undefined ? `<line x1="${cx}" y1="${cy}" x2="${lx}" y2="${ly}" stroke="#334155" stroke-width="1.1"/>` : '';
+  return `${leader}<circle class="callout-bg" cx="${cx}" cy="${cy}" r="7.4" fill="#fff" stroke="#0F172A" stroke-width="1.35"/>` +
+         `<text class="callout-num" x="${cx}" y="${(cy+2.9).toFixed(1)}" text-anchor="middle" font-size="8.2" font-weight="700" fill="#0F172A">${num}</text>`;
+}
+function wlabel(x, y, text, stacked, compact, net) {
+  const fs = compact ? 6.2 : 7.4, lh = compact ? 6.6 : 7.8, cw = compact ? 3.7 : 4.5;
+  if (stacked) {
+    const lines = text.split('\n');
+    const w = Math.max(...lines.map(l => l.length)) * cw + (compact ? 2.0 : 3.2);
+    const h = lines.length * lh + (compact ? 1.2 : 2.0);
+    return `<g class="wlabel" data-net="${net}" pointer-events="none"><rect x="${(x-w/2).toFixed(1)}" y="${(y-h/2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="#fff" fill-opacity="0.96"/>` +
+      lines.map((l, i) => `<text x="${x}" y="${(y-(lines.length-1)*(lh/2)+i*lh+fs*0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#0F172A">${l}</text>`).join('') + `</g>`;
+  }
+  const w = text.length * cw + (compact ? 2.4 : 3.6), h = compact ? 6.8 : 8.4;
+  return `<g class="wlabel" data-net="${net}" pointer-events="none"><rect x="${(x-w/2).toFixed(1)}" y="${(y-h/2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="#fff" fill-opacity="0.96"/><text x="${x}" y="${(y+fs*0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#0F172A">${text}</text></g>`;
+}
+
+function buildSVGMarkup() {
+  const out = [];
+  out.push(`<svg id="wiring-svg" class="mode-dim" xmlns="http://www.w3.org/2000/svg" viewBox="175 18 955 710" width="100%" height="100%">`);
+  out.push(`<rect id="bg-rect" x="175" y="18" width="955" height="710" fill="#FFFFFF"/>`);
+  out.push(`<g id="diagram-title"><text x="192" y="45" font-size="18" font-weight="800" fill="#0F172A">2022–24 125–300 2T</text><text x="192" y="59" font-size="9.5" font-weight="600" fill="#64748B" letter-spacing="0.6">ELECTRICAL WIRING DIAGRAM</text></g>`);
+
+  // Wires layer
+  out.push(`<g id="wires-layer" fill="none" stroke-linejoin="round" stroke-linecap="round">`);
+  WIRES.forEach(([col, net, flat], idx) => {
+    const pts = [];
+    for (let i = 0; i < flat.length; i += 2) pts.push(`${flat[i]},${flat[i+1]}`);
+    const pstr = pts.join(' ');
+    const parts = col.split('-');
+    out.push(`<g class="wire-seg" data-idx="${idx}" data-net="${net}" data-color="${col}" data-colors="${parts.join(',')}">`);
+    out.push(`<polyline class="wire-hit" points="${pstr}" stroke="transparent" stroke-width="8.5"/>`);
+    out.push(`<polyline class="wire-halo" points="${pstr}" stroke="#FDE047" stroke-width="6.5" opacity="0"/>`);
+    if (parts.length === 1) {
+      const c = parts[0], hx = PALETTE[c];
+      if (EDGE[c]) {
+        out.push(`<polyline points="${pstr}" stroke="${EDGE[c]}" stroke-width="${c==='Bi'?3.2:2.8}"/>`);
+        out.push(`<polyline points="${pstr}" stroke="${hx}" stroke-width="${c==='Bi'?1.8:2.0}"/>`);
+      } else {
+        out.push(`<polyline points="${pstr}" stroke="${hx}" stroke-width="2.15"/>`);
+      }
+    } else {
+      const [c1, c2] = parts;
+      const needsEdge = ['Bi','Gi','Gr'].includes(c1) || ['Bi','Gi','Gr'].includes(c2);
+      const edge = (parts.includes('Bi') || parts.includes('Gr')) ? '#334155' : '#A16207';
+      if (needsEdge) out.push(`<polyline points="${pstr}" stroke="${edge}" stroke-width="3.2"/>`);
+      out.push(`<polyline points="${pstr}" stroke="${PALETTE[c1]}" stroke-width="2.05"/>`);
+      out.push(`<polyline points="${pstr}" stroke="${PALETTE[c2]}" stroke-width="2.05" stroke-dasharray="5.5 5.5" stroke-linecap="butt"/>`);
+    }
+    out.push(`</g>`);
+  });
+  out.push(`</g>`);
+
+  // Splice dots
+  const DOTS = [
+    [535.5,400.5,2.8,'net_gnd'],[613.5,526.5,2.6,'net_12v_bus'],[707.5,340.5,2.6,'net_ac_bus'],
+    [681.5,100.5,2.6,'net_gnd'],[678.5,194,2.6,'net_12v_bus'],[753.5,206.8,2.5,'net_grne_sw'],
+    [894,453.3,2.5,'net_gnd'],[508.4,81,2.2,'net_gnd'],[797,221.4,2.2,'net_grne_sw'],[830.8,221.4,2.2,'net_12v_bus']
+  ];
+  out.push(`<g id="splice-dots">` + DOTS.map(([x,y,r,n]) => `<circle class="splice-dot" data-net="${n}" cx="${x}" cy="${y}" r="${r}" fill="#0F172A"/>`).join('') + `</g>`);
+
+  // Connectors layer
+  out.push(`<g id="connectors-layer">`);
+  out.push(pinH(331,81.5) + pinH(331,93.7));
+  out.push(hConn(328,108,14,21,[114.4,123.7]));
+  out.push(`<rect x="323" y="137" width="14" height="58" rx="1.5" fill="#fff" stroke="#334155" stroke-width="1.3"/>` +
+    [143.5,152.5,161.7,187.9].map(y=>`<circle cx="330" cy="${y}" r="2.3" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>`).join('') +
+    pinH(330,170.7) + pinH(330,179.5));
+  out.push(hConn(321,205,17,45,[212.4,222.7,233.1,243.2]));
+  out.push(hConn(304,267,19,29,[273.5,281.6,289.8]));
+  out.push(hConn(305,308,19,30,[314.7,323,331.3]));
+  out.push(hConn(312,381,13,39,[387.7,397.2,406.2,414.5]));
+  out.push(hConn(312,422,13,21,[427.8,437.4]));
+  out.push(hConn(312,446,13,29,[452.3,461.5,469.8]));
+  out.push(`<rect x="335" y="518" width="19" height="104" rx="1.5" fill="#fff" stroke="#334155" stroke-width="1.3"/>` +
+    `<circle cx="344.5" cy="525.7" r="2.3" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>` +
+    [544.1,562.4,580.4,598.6,617.5].map(y=>pinH(344.5,y)).join(''));
+  out.push(hConn(335,625,19,49,[630.5,648.9,667.1]));
+  out.push(pinH(426,680.6) + pinH(426,691.6));
+  out.push(vConn(482,143,53,15,[490.4,508.4,526.4]) + pinV(549.4,150.5));
+  out.push(vConn(626,95,20,13,[631,640.5]));
+  out.push(pinV(616.1,238.5) + vConn(621,232,41,13,[625,631,637.7,644.5,650.9,657.4]));
+  out.push(hConn(848,76,13,25,[82.3,88.8,95.5]));
+  out.push(pinH(931,62.7) + pinH(931,71) + pinH(939.5,166.6) + pinH(939.5,173.5));
+  out.push(vConn(1047,179,19,15,[1052.4,1061.4]) + vConn(1066,179,19,15,[1070.5,1079.5]));
+  out.push(vConn(891,229,25,13,[897.5,909.3]));
+  out.push(vConn(639,577,42,14,[646.1,655.3,664.4,673.4]));
+  out.push(vConn(758,510,22,17,[765.4,774.4]) + vConn(758,574,34,14,[765.4,786.5]));
+  out.push(hConn(801,406,15,21,[412,421.3]));
+  out.push(`<rect x="801" y="429" width="15" height="58" rx="1.5" fill="#fff" stroke="#334155" stroke-width="1.3"/>` +
+    [435,444,453.3,462.4,480.6].map(y=>pinH(808.5,y)).join('') +
+    `<circle cx="808.5" cy="471.5" r="2.1" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>`);
+  out.push(hConn(932,419,19,32,[425.7,435,444.5]));
+  out.push(pinH(1024,382.4) + pinH(1024,392.6) + pinH(1024,470.3) + pinH(1024,480.6));
+  out.push(`</g>`);
+
+  // Components layer (all 50 individually clickable!)
+  out.push(`<g id="components-layer">`);
+  out.push(`<g class="component" data-comp="1">${bulb(304,81.5,11)}${callout(1,266,84,281,84)}</g>`);
+  out.push(`<g class="component" data-comp="2"><circle cx="294" cy="114.4" r="2.4" fill="#fff" stroke="#0F172A" stroke-width="1.4"/><circle cx="294" cy="123.8" r="2.4" fill="#fff" stroke="#0F172A" stroke-width="1.4"/><line x1="286" y1="112" x2="286" y2="126.5" stroke="#0F172A" stroke-width="1.6"/><line x1="278" y1="119.1" x2="286" y2="119.1" stroke="#0F172A" stroke-width="1.5"/><line x1="278" y1="115.5" x2="278" y2="122.7" stroke="#0F172A" stroke-width="1.5"/>${callout(2,249,119,268,119)}</g>`);
+  out.push(`<g class="component-frame" pointer-events="none"><rect x="249" y="205" width="54" height="46" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/></g>`);
+  out.push(`<g class="component" data-comp="3"><rect x="250" y="206" width="52" height="22" fill="transparent"/><circle cx="284" cy="212.4" r="2.4" fill="#fff" stroke="#0F172A" stroke-width="1.4"/><circle cx="284" cy="222.7" r="2.4" fill="#fff" stroke="#0F172A" stroke-width="1.4"/><line x1="276" y1="210" x2="276" y2="225" stroke="#0F172A" stroke-width="1.6"/><line x1="268" y1="217.5" x2="276" y2="217.5" stroke="#0F172A" stroke-width="1.5"/><line x1="268" y1="214" x2="268" y2="221" stroke="#0F172A" stroke-width="1.5"/>${callout(3,232,217,248,217)}</g>`);
+  out.push(`<g class="component" data-comp="4"><rect x="250" y="228" width="52" height="22" fill="transparent"/><circle cx="284" cy="233.1" r="2.4" fill="#fff" stroke="#0F172A" stroke-width="1.4"/><circle cx="284" cy="243.2" r="2.4" fill="#fff" stroke="#0F172A" stroke-width="1.4"/><line x1="276" y1="230.5" x2="276" y2="245.5" stroke="#0F172A" stroke-width="1.6"/><line x1="268" y1="238.1" x2="276" y2="238.1" stroke="#0F172A" stroke-width="1.5"/><line x1="268" y1="234.5" x2="268" y2="241.5" stroke="#0F172A" stroke-width="1.5"/>${callout(4,232,239,248,239)}</g>`);
+  out.push(`<g class="component" data-comp="5"><rect x="242" y="269" width="38" height="24" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><circle cx="263" cy="273.5" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="263" cy="289.8" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><line x1="256" y1="272" x2="256" y2="291" stroke="#0F172A" stroke-width="1.5"/><line x1="248" y1="281.6" x2="263" y2="281.6" stroke="#0F172A" stroke-width="1.4"/><line x1="248" y1="278" x2="248" y2="285" stroke="#0F172A" stroke-width="1.4"/>${callout(5,224,278,241,281)}</g>`);
+  out.push(`<g class="component" data-comp="6"><rect x="237" y="311" width="51" height="17" rx="1.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/>${callout(6,221,315,236,319)}</g>`);
+  out.push(`<g class="component" data-comp="10"><rect x="230" y="355" width="58" height="138" rx="9" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.5"/><rect x="241" y="388" width="34" height="72" rx="6" fill="#fff" stroke="#334155" stroke-width="1.3"/>${callout(10,211,439,229,439)}</g>`);
+  out.push(`<g class="component" data-comp="7"><circle cx="256" cy="364" r="6.5" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><path d="M 252,364 L 255,361.5 L 255,366.5 Z M 260,364 L 257,361.5 L 257,366.5 Z" fill="#16A34A"/>${callout(7,230,349,250,358)}</g>`);
+  out.push(`<g class="component" data-comp="8"><circle cx="272" cy="369" r="6.5" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><rect x="268.5" y="366.5" width="7" height="5" rx="1" fill="none" stroke="#F97316" stroke-width="1.2"/>${callout(8,303,358,286,364)}</g>`);
+  out.push(`<g class="component" data-comp="9"><rect x="278" y="378" width="6.5" height="10" rx="1.8" fill="#0F172A"/>${callout(9,303,372,287,380)}</g>`);
+  out.push(`<g class="component" data-comp="11"><circle cx="242" cy="472" r="6.5" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><path d="M 241,469 A 3,3 0 1 1 241,475 Z" fill="#2563EB"/>${callout(11,211,482,234,476)}</g>`);
+  out.push(`<g class="component" data-comp="12"><circle cx="256" cy="482" r="6.5" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><path d="M 252,482 L 257,479 L 257,485 Z" fill="#16A34A"/>${callout(12,232,507,250,491)}</g>`);
+  out.push(`<g class="component" data-comp="13"><circle cx="272" cy="479" r="6.5" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><circle cx="272" cy="479" r="2.2" fill="#DC2626"/>${callout(13,303,499,286,487)}</g>`);
+  out.push(`<g class="component" data-comp="14"><rect x="278" y="465" width="6.5" height="10" rx="1.8" fill="#0F172A"/>${callout(14,303,483,287,474)}</g>`);
+  out.push(`<g class="component" data-comp="19"><rect x="251" y="536" width="42" height="139" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><line x1="251" y1="623" x2="293" y2="623" stroke="#0F172A" stroke-width="1.3"/>${callout(19,252,691,264,676)}</g>`);
+  out.push(`<g class="component" data-comp="15"><rect x="252" y="537" width="40" height="31" fill="transparent"/><polyline points="265,544 260,544 260,548 265,548" fill="none" stroke="#0F172A" stroke-width="1.3"/><polyline points="265,562.4 260,562.4 260,558 265,558" fill="none" stroke="#0F172A" stroke-width="1.3"/><circle cx="265" cy="548" r="2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><circle cx="265" cy="558" r="2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><line x1="272" y1="546" x2="272" y2="560" stroke="#0F172A" stroke-width="1.5"/><line x1="272" y1="553" x2="278" y2="553" stroke="#0F172A" stroke-width="1.4"/><line x1="278" y1="549.5" x2="278" y2="556.5" stroke="#0F172A" stroke-width="1.4"/>${callout(15,232,553,250,553)}</g>`);
+  out.push(`<g class="component" data-comp="16"><rect x="252" y="568" width="40" height="25" fill="transparent"/><circle cx="272" cy="573" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="272" cy="583" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><polyline points="274,573 281,573 281,593 257,593 257,611 264,611" fill="none" stroke="#0F172A" stroke-width="1.3"/><circle cx="281" cy="580.4" r="1.8" fill="#0F172A"/><line x1="265" y1="571" x2="265" y2="585" stroke="#0F172A" stroke-width="1.5"/><line x1="259" y1="578" x2="265" y2="578" stroke="#0F172A" stroke-width="1.4"/><line x1="259" y1="575" x2="259" y2="581" stroke="#0F172A" stroke-width="1.4"/>${callout(16,232,581,250,581)}</g>`);
+  out.push(`<g class="component" data-comp="17"><rect x="252" y="594" width="40" height="28" fill="transparent"/><circle cx="264" cy="611" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="281" cy="606.6" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="281" cy="617.5" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><line x1="266" y1="611" x2="279" y2="607" stroke="#0F172A" stroke-width="1.5"/><line x1="266" y1="611" x2="279" y2="617" stroke="#0F172A" stroke-width="1.2" stroke-dasharray="2 1.5"/>${callout(17,232,611,250,611)}</g>`);
+  out.push(`<g class="component" data-comp="18"><rect x="252" y="624" width="40" height="50" fill="transparent"/><polyline points="267,630.5 267,649" fill="none" stroke="#0F172A" stroke-width="1.3"/>${[649,658,667].map(y=>`<circle cx="267" cy="${y}" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="282" cy="${y}" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/>`).join('')}<line x1="269" y1="658" x2="280" y2="658" stroke="#0F172A" stroke-width="1.5"/>${callout(18,240,657,250,657)}</g>`);
+  out.push(`<g class="component" data-comp="20">${bulb(404,691.6,10.5)}${callout(20,375,691,391,691)}</g>`);
+  out.push(`<g class="component" data-comp="50"><path d="M 432,64 A 10,10 0 0 1 452,64 Z" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><rect x="430" y="64" width="24" height="3.5" rx="1" fill="#334155"/><rect x="435" y="67.5" width="14" height="6" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="437.5" cy="75.5" r="1.8" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><circle cx="446.4" cy="75.5" r="1.8" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>${callout(50,417,51,431,57)}</g>`);
+  out.push(`<g class="component" data-comp="49">${bulb(490.4,96.5,11.5)}${bulb(526.4,96.5,11.5)}${callout(49,505,62,508,76)}</g>`);
+  out.push(`<g class="component" data-comp="48">${bulb(549.4,96.5,8.2)}${callout(48,562,68,554,86)}</g>`);
+  out.push(`<g class="component" data-comp="47">${gnd(605.6,117,1.05,true)}${callout(47,591,98,600,106)}</g>`);
+  out.push(`<g class="component" data-comp="46"><circle cx="631" cy="86" r="2.1" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="640.5" cy="86" r="2.1" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><line x1="631" y1="84" x2="642" y2="80" stroke="#0F172A" stroke-width="1.5"/><line x1="636" y1="82" x2="636" y2="75" stroke="#0F172A" stroke-width="1.3"/><circle cx="636" cy="73.5" r="2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>${callout(46,646,65,640,77)}</g>`);
+  out.push(`<g class="component" data-comp="45"><rect x="719" y="68" width="60" height="18" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/>${[723,736.3,745.3,753.5,762.9,772].map(x=>`<circle cx="${x}" cy="77" r="2.3" fill="#fff" stroke="#0F172A" stroke-width="1.3"/>`).join('')}${callout(45,740,56,745,68)}</g>`);
+  out.push(`<g class="component" data-comp="44"><line x1="822" y1="63.5" x2="886" y2="63.5" stroke="#0F172A" stroke-width="1.6"/><line x1="822" y1="63.5" x2="822" y2="68" stroke="#0F172A" stroke-width="1.5"/>${gnd(822,68,0.9)}<circle cx="848" cy="63.5" r="5" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><path d="M 841,56 L 855,71 M 855,56 L 841,71 M 848,55 L 848,72" stroke="#0F172A" stroke-width="1.2"/>${callout(44,826,51,841,56)}</g>`);
+  out.push(`<g class="component" data-comp="43"><polyline points="825,88.5 827,85.5 829.5,91.5 832,85.5 834.5,91.5 837,85.5 839.5,91.5 841,88.5" fill="none" stroke="#0F172A" stroke-width="1.3"/><line x1="835.5" y1="82.3" x2="835.5" y2="85.5" stroke="#0F172A" stroke-width="1.2"/><polygon points="835.5,86.5 833.5,83.5 837.5,83.5" fill="#0F172A"/>${callout(43,813,85,823,88)}</g>`);
+  out.push(`<g class="component" data-comp="42"><rect x="893" y="54" width="35" height="19" rx="1.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><rect x="886" y="67" width="7" height="10" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><rect x="921" y="73" width="7" height="6" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>${callout(42,896,50,906,54)}</g>`);
+  out.push(`<g class="component" data-comp="41"><rect x="975" y="53" width="114" height="54" rx="2.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.6"/><text x="1032" y="96" text-anchor="middle" font-size="8.5" font-weight="700" fill="#64748B" letter-spacing="1.2">ECU</text>${[62.7,71,82.3,89,95.5].map(y=>`<circle cx="975" cy="${y}" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>`).join('')}${[988.6,997.6,1006.5,1015.4,1025.4,1034.4,1043.5,1052.4,1061.4,1070.5,1079.5].map(x=>`<circle cx="${x}" cy="107" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>`).join('')}${callout(41,1032,74)}</g>`);
+  out.push(`<g class="component" data-comp="39"><circle cx="1057" cy="255" r="37" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.6"/>${callout(39,1057,255)}</g>`);
+  out.push(`<g class="component" data-comp="40"><g transform="translate(1075,222) rotate(28)"><rect x="-10" y="-4.5" width="20" height="9" rx="1.5" fill="#fff" stroke="#0F172A" stroke-width="1.4"/><circle cx="0" cy="4.5" r="2" fill="#0F172A"/></g>${callout(40,1094,211,1083,218)}</g>`);
+  out.push(`<g class="component" data-comp="38"><rect x="985" y="236" width="21" height="31" rx="1.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><circle cx="995.5" cy="251.5" r="10.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><polygon points="995.5,241.8 987.5,256.5 1003.5,256.5" fill="none" stroke="#0F172A" stroke-width="1.2"/><circle cx="990.6" cy="236" r="2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><circle cx="1000.1" cy="236" r="2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>${callout(38,973,255,985,255)}</g>`);
+  out.push(`<g class="component" data-comp="37"><polyline points="897.5,242 897.5,264 909.3,264 909.3,254" fill="none" stroke="#0F172A" stroke-width="1.4"/><line x1="909.3" y1="242" x2="909.3" y2="249" stroke="#0F172A" stroke-width="1.4"/><line x1="902.5" y1="249" x2="916" y2="249" stroke="#0F172A" stroke-width="1.8"/><line x1="905" y1="254" x2="913.5" y2="254" stroke="#0F172A" stroke-width="1.5"/><text x="900.5" y="261.5" font-size="8.5" font-weight="800" fill="#0F172A">+</text>${callout(37,927,232,916,238)}</g>`);
+  out.push(`<g class="component" data-comp="36"><rect x="780" y="229" width="68" height="13" rx="1.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.3"/>${[785.6,797,808.5,819.3,830.8,842.4].map(x=>pinV(x,235.5)).join('')}<polyline points="808.5,242 808.5,256 819.3,256 819.3,242" fill="none" stroke="#0F172A" stroke-width="1.3"/><polyline points="797,242 797,261 830.8,261 830.8,242" fill="none" stroke="#0F172A" stroke-width="1.3"/><polyline points="785.6,242 785.6,266 842.4,266 842.4,242" fill="none" stroke="#0F172A" stroke-width="1.3"/>${[819.3,830.8,842.4].map(x=>`<polygon points="${x-4},244.5 ${x+4},244.5 ${x},251.5" fill="#0F172A"/><line x1="${x-4}" y1="251.5" x2="${x+4}" y2="251.5" stroke="#0F172A" stroke-width="1.6"/>`).join('')}${callout(36,862,252,847,248)}</g>`);
+  out.push(`<g class="component" data-comp="35"><circle cx="714" cy="293" r="11.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.5"/><text x="714" y="297" text-anchor="middle" font-size="11.5" font-weight="800" fill="#0F172A">M</text><polyline points="702.5,293 691,293 691,297" fill="none" stroke="#0F172A" stroke-width="1.4"/>${gnd(691,297,0.9)}${callout(35,706,267,711,281)}</g>`);
+  out.push(`<g class="component" data-comp="33"><rect x="765" y="275" width="33" height="41" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><circle cx="765" cy="293" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><circle cx="798" cy="293" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><line x1="767" y1="293" x2="776" y2="293" stroke="#0F172A" stroke-width="1.4"/><line x1="787" y1="293" x2="796" y2="293" stroke="#0F172A" stroke-width="1.4"/><line x1="775" y1="289" x2="788" y2="289" stroke="#0F172A" stroke-width="1.7"/><line x1="781.5" y1="289" x2="781.5" y2="298" stroke="#0F172A" stroke-width="1.3"/><rect x="777" y="298" width="9" height="14" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><line x1="765" y1="307.5" x2="777" y2="307.5" stroke="#0F172A" stroke-width="1.3"/><line x1="786" y1="307.5" x2="798" y2="307.5" stroke="#0F172A" stroke-width="1.3"/><circle cx="765" cy="307.5" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><circle cx="798" cy="307.5" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>${callout(33,821,308,801,303)}</g>`);
+  out.push(`<g class="component" data-comp="34"><line x1="765" y1="282.5" x2="774" y2="282.5" stroke="#0F172A" stroke-width="1.3"/><rect x="774" y="279" width="15" height="7" rx="1" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><path d="M 774,282.5 Q 778,279 781.5,282.5 T 789,282.5" fill="none" stroke="#DC2626" stroke-width="1.5"/><polyline points="789,282.5 793,282.5 793,293" fill="none" stroke="#0F172A" stroke-width="1.3"/><circle cx="793" cy="293" r="1.8" fill="#0F172A"/><circle cx="765" cy="282.5" r="2.1" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>${callout(34,811,286,796,283)}</g>`);
+  out.push(`<g class="component" data-comp="31"><rect x="910" y="302" width="44" height="31" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.6"/><text x="918" y="314" text-anchor="middle" font-size="11" font-weight="800" fill="#DC2626">+</text><text x="944" y="314" text-anchor="middle" font-size="11" font-weight="800" fill="#0F172A">–</text>${callout(31,932,322)}</g>`);
+  out.push(`<g class="component" data-comp="32"><rect x="914" y="297" width="7" height="5" fill="#fff" stroke="#0F172A" stroke-width="1.3"/>${callout(32,918,278,918,296)}</g>`);
+  out.push(`<g class="component" data-comp="30"><rect x="939" y="297" width="7" height="5" fill="#fff" stroke="#0F172A" stroke-width="1.3"/>${callout(30,949,278,944,296)}</g>`);
+  out.push(`<g class="component" data-comp="29">${gnd(984.5,314,1.05)}${callout(29,1005,307,991,307)}</g>`);
+  out.push(`<g class="component" data-comp="24"><rect x="539" y="523" width="21" height="24" rx="1.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><circle cx="545.3" cy="523" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/><circle cx="554.5" cy="523" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.2"/>${callout(24,558,569,549,551)}</g>`);
+  out.push(`<g class="component" data-comp="21"><rect x="627" y="616" width="64" height="48" rx="2" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.5"/>${[628,634,640,646,652,658].map(y=>`<line x1="627" y1="${y}" x2="691" y2="${y}" stroke="#64748B" stroke-width="1.2"/>`).join('')}${callout(21,665,678,659,665)}</g>`);
+  out.push(`<g class="component" data-comp="22"><rect x="756" y="603" width="19" height="50" rx="1.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.4"/><circle cx="765.5" cy="628" r="18" fill="#fff" stroke="#0F172A" stroke-width="1.5"/><path d="M 765.5,628 C 756,619 756,637 765.5,628 C 775,619 775,637 765.5,628 Z" fill="#E2E8F0" stroke="#0F172A" stroke-width="1.3"/>${callout(22,750,669,758,653)}</g>`);
+  out.push(`<g class="component" data-comp="23"><circle cx="839.8" cy="602" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="849.7" cy="602" r="2.2" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><line x1="839.8" y1="604" x2="850" y2="611" stroke="#0F172A" stroke-width="1.5"/><path d="M 841,610 L 844,615 L 847,610" fill="none" stroke="#0F172A" stroke-width="1.2"/>${callout(23,833,625,841,615)}</g>`);
+  out.push(`<g class="component" data-comp="28"><circle cx="845.5" cy="391.5" r="2.3" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><circle cx="854.5" cy="391.5" r="2.3" fill="#fff" stroke="#0F172A" stroke-width="1.3"/><line x1="843" y1="384.5" x2="857" y2="384.5" stroke="#0F172A" stroke-width="1.6"/><line x1="850" y1="378" x2="850" y2="384.5" stroke="#0F172A" stroke-width="1.4"/><line x1="846.5" y1="378" x2="853.5" y2="378" stroke="#0F172A" stroke-width="1.4"/>${callout(28,831,376,845,382)}</g>`);
+  out.push(`<g class="component" data-comp="27">${bulb(1051,382.4,10.5)}${callout(27,1070,362,1060,373)}</g>`);
+  out.push(`<g class="component" data-comp="26">${bulb(1010,417.5,9.5)}${bulb(1010,435.3,7.2)}<polyline points="1019.5,417.5 1024,417.5 1024,435.3 1017.2,435.3" fill="none" stroke="#0F172A" stroke-width="1.3"/><circle cx="1024" cy="427" r="1.8" fill="#0F172A"/>${callout(26,1054,421,1031,425)}</g>`);
+  out.push(`<g class="component" data-comp="25">${bulb(1053,480.6,10.5)}${callout(25,1044,505,1049,491)}</g>`);
+  out.push(`</g>`);
+
+  // Wire labels layer
+  out.push(`<g id="labels-layer">` + WLABELS.map(l => wlabel(...l)).join('') + `</g>`);
+
+  // Interactive Wire Color Legend Card (bottom-right of diagram)
+  const LITEMS = ['Bi','Ve','Ma','Vi','Bl','Ne','Gi','Rs','Ar','Az','Ro','Gr'];
+  out.push(`<g id="color-legend-card"><rect x="854" y="514" width="266" height="206" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>`);
+  out.push(`<text x="866" y="531" font-size="10.5" font-weight="800" fill="#0F172A" letter-spacing="0.5">WIRE COLOR LEGEND</text><text x="1108" y="531" text-anchor="end" font-size="8" font-weight="600" fill="#64748B">CLICK TO FILTER</text><line x1="866" y1="537" x2="1108" y2="537" stroke="#E2E8F0" stroke-width="1"/>`);
+  LITEMS.forEach((code, idx) => {
+    const lx = 866 + Math.floor(idx/6)*127, ly = 553 + (idx%6)*22;
+    out.push(`<g class="legend-swatch" data-swatch="${code}"><rect x="${lx-4}" y="${ly-11}" width="122" height="17" rx="3" fill="transparent"/>`);
+    if (EDGE[code]) {
+      out.push(`<line x1="${lx}" y1="${ly-3}" x2="${lx+22}" y2="${ly-3}" stroke="${EDGE[code]}" stroke-width="5" stroke-linecap="round"/><line x1="${lx}" y1="${ly-3}" x2="${lx+22}" y2="${ly-3}" stroke="${PALETTE[code]}" stroke-width="3" stroke-linecap="round"/>`);
+    } else {
+      out.push(`<line x1="${lx}" y1="${ly-3}" x2="${lx+22}" y2="${ly-3}" stroke="${PALETTE[code]}" stroke-width="4" stroke-linecap="round"/>`);
+    }
+    out.push(`<text x="${lx+28}" y="${ly}" font-size="10" font-weight="800" fill="#0F172A">${code}</text><text x="${lx+46}" y="${ly}" font-size="9.5" font-weight="500" fill="#475569">– ${COLOR_NAMES[code]}</text></g>`);
+  });
+  out.push(`<line x1="866" y1="680" x2="1108" y2="680" stroke="#E2E8F0" stroke-width="1"/><text x="866" y="694" font-size="9" font-weight="700" fill="#334155">Two-color wires (Base + Stripe):</text>`);
+  out.push(`<line x1="866" y1="708" x2="896" y2="708" stroke="#334155" stroke-width="4.8" stroke-linecap="round"/><line x1="866" y1="708" x2="896" y2="708" stroke="#fff" stroke-width="3" stroke-linecap="round"/><line x1="866" y1="708" x2="896" y2="708" stroke="#2563EB" stroke-width="3" stroke-dasharray="5 5" stroke-linecap="butt"/><text x="902" y="711" font-size="9" font-weight="600" fill="#475569">Bi-Bl</text>`);
+  out.push(`<line x1="944" y1="708" x2="974" y2="708" stroke="#A16207" stroke-width="4.5" stroke-linecap="round"/><line x1="944" y1="708" x2="974" y2="708" stroke="#FACC15" stroke-width="3" stroke-linecap="round"/><line x1="944" y1="708" x2="974" y2="708" stroke="#DC2626" stroke-width="3" stroke-dasharray="5 5" stroke-linecap="butt"/><text x="980" y="711" font-size="9" font-weight="600" fill="#475569">Gi-Rs</text>`);
+  out.push(`<line x1="1024" y1="708" x2="1054" y2="708" stroke="#EC4899" stroke-width="3.8" stroke-linecap="round"/><line x1="1024" y1="708" x2="1054" y2="708" stroke="#9333EA" stroke-width="3.8" stroke-dasharray="5 5" stroke-linecap="butt"/><text x="1060" y="711" font-size="9" font-weight="600" fill="#475569">Ro-Vi</text>`);
+  out.push(`</g></svg>`);
+  return out.join('');
+}
+
+// =====================================================================
+// INITIALIZE & BUILD BIDIRECTIONAL INTERACTIVITY
+// =====================================================================
+const svgHost = document.getElementById('svg-host');
+svgHost.innerHTML = buildSVGMarkup();
+const svgEl = document.getElementById('wiring-svg');
+
+// Precompute component -> nets & colors index
+const COMP_NETS = {};
+const COMP_COLORS = {};
+for (let i = 1; i <= 50; i++) { COMP_NETS[i] = new Set(); COMP_COLORS[i] = new Set(); }
+for (const [netId, net] of Object.entries(NETS)) {
+  net.comps.forEach(c => COMP_NETS[c].add(netId));
+}
+WIRES.forEach(([col, netId]) => {
+  NETS[netId].comps.forEach(c => COMP_COLORS[c].add(col));
+});
+
+function colorPillHTML(code) {
+  const parts = code.split('-');
+  const bg = parts.length === 1
+    ? PALETTE[parts[0]]
+    : `repeating-linear-gradient(90deg, ${PALETTE[parts[0]]} 0 6px, ${PALETTE[parts[1]]} 6px 12px)`;
+  const border = (parts.includes('Bi') || parts.includes('Gi') || parts.includes('Gr')) ? '#475569' : 'rgba(0,0,0,0.22)';
+  return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[11px] font-bold"><span class="w-4 h-2 rounded-sm inline-block shrink-0" style="background:${bg};border:1px solid ${border}"></span>${code}</span>`;
+}
+
+function miniDotsHTML(colors) {
+  return [...colors].slice(0, 6).map(code => {
+    const p = code.split('-');
+    const bg = p.length === 1 ? PALETTE[p[0]] : `linear-gradient(135deg, ${PALETTE[p[0]]} 50%, ${PALETTE[p[1]]} 50%)`;
+    return `<span class="w-2.5 h-2.5 rounded-full shrink-0 inline-block" title="${code}" style="background:${bg};border:1px solid rgba(15,23,42,0.35)"></span>`;
+  }).join('');
+}
+
+// Render 1-50 Component Legend sidebar
+const legendList = document.getElementById('legend-list');
+const legendSearch = document.getElementById('legend-search');
+const chkLinkedOnly = document.getElementById('chk-linked-only');
+const linkedOnlyWrap = document.getElementById('linked-only-wrap');
+const legendCount = document.getElementById('legend-count');
+const focusBar = document.getElementById('focus-bar');
+const focusSummary = document.getElementById('focus-summary');
+const btnClear = document.getElementById('btn-clear');
+const hoverReadout = document.getElementById('hover-readout');
+
+const legendRows = {};
+for (let i = 1; i <= 50; i++) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.dataset.comp = String(i);
+  row.className = 'legend-row w-full text-left px-2 py-1.5 rounded-md border border-transparent hover:bg-[var(--accent)] flex items-start gap-2';
+  row.innerHTML = `
+    <span class="badge-num shrink-0 w-6 h-5 rounded-full border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] font-mono text-xs font-bold inline-flex items-center justify-center mt-0.5">${i}</span>
+    <div class="min-w-0 flex-1">
+      <div class="text-xs font-medium leading-snug text-[var(--foreground)] break-words">${COMPONENTS[i]}</div>
+      <div class="flex items-center gap-1 mt-0.5">${miniDotsHTML(COMP_COLORS[i])}</div>
+    </div>
+    <span class="row-tag hidden shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded mt-0.5"></span>
+  `;
+  row.addEventListener('click', () => selectComponent(i));
+  row.addEventListener('mouseenter', () => {
+    hoverReadout.textContent = `#${i} ${COMPONENTS[i]} — ${COMP_NETS[i].size} connected circuit(s)`;
+  });
+  legendList.appendChild(row);
+  legendRows[i] = row;
+}
+
+// App State
+let state = { type: null, id: null, mode: 'dim' }; // type: null | 'net' | 'comp' | 'color'
+
+function setFocusMode(mode) {
+  state.mode = mode;
+  svgEl.classList.toggle('mode-dim', mode === 'dim');
+  svgEl.classList.toggle('mode-hide', mode === 'hide');
+  const bDim = document.getElementById('btn-mode-dim');
+  const bHide = document.getElementById('btn-mode-hide');
+  if (mode === 'dim') {
+    bDim.className = 'px-2.5 py-1 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition';
+    bHide.className = 'px-2.5 py-1 rounded font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition';
+  } else {
+    bHide.className = 'px-2.5 py-1 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition';
+    bDim.className = 'px-2.5 py-1 rounded font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition';
+  }
+}
+
+const SHARED_BUSES = new Set(['net_gnd', 'net_12v_bus']);
+
+function applySelection() {
+  const activeNets = new Set();
+  const primaryComps = new Set();
+  const linkedComps = new Set();
+  let activeColor = null;
+  let compBusNets = [];
+
+  if (state.type === 'net') {
+    activeNets.add(state.id);
+    (NETS[state.id]?.comps || []).forEach(c => linkedComps.add(c));
+  } else if (state.type === 'comp') {
+    const cid = state.id;
+    primaryComps.add(cid);
+    (COMP_GROUPS[cid] || []).forEach(g => linkedComps.add(g));
+    const targetComps = [cid];
+    if (cid === 19) targetComps.push(15,16,17,18);
+    if (cid === 10) targetComps.push(7,8,9,11,12,13,14);
+    const directNets = new Set();
+    const busNets = new Set();
+    targetComps.forEach(tc => {
+      COMP_NETS[tc].forEach(n => {
+        if (SHARED_BUSES.has(n)) busNets.add(n);
+        else directNets.add(n);
+      });
+    });
+    // If a component ONLY connects to a shared bus (e.g. #47 Frame Earth, #37 Capacitor), show that bus directly!
+    const netsToHighlight = directNets.size > 0 ? directNets : busNets;
+    compBusNets = [...busNets];
+    netsToHighlight.forEach(n => {
+      activeNets.add(n);
+      NETS[n].comps.forEach(peer => { if (!primaryComps.has(peer)) linkedComps.add(peer); });
+    });
+  } else if (state.type === 'color') {
+    activeColor = state.id;
+    WIRES.forEach(([col, netId]) => {
+      if (col.split('-').includes(activeColor)) {
+        activeNets.add(netId);
+        NETS[netId].comps.forEach(c => linkedComps.add(c));
+      }
+    });
+  }
+
+  const hasFocus = state.type !== null;
+  svgEl.classList.toggle('has-focus', hasFocus);
+  btnClear.classList.toggle('hidden', !hasFocus);
+  focusBar.classList.toggle('hidden', !hasFocus);
+  linkedOnlyWrap.classList.toggle('hidden', !hasFocus);
+  linkedOnlyWrap.classList.toggle('inline-flex', hasFocus);
+  if (!hasFocus) chkLinkedOnly.checked = false;
+
+  // Update SVG wires
+  svgEl.querySelectorAll('.wire-seg').forEach(el => {
+    const net = el.dataset.net;
+    const cols = el.dataset.colors.split(',');
+    const isAct = hasFocus && (state.type === 'color' ? cols.includes(activeColor) : activeNets.has(net));
+    el.classList.toggle('is-active', isAct);
+  });
+  svgEl.querySelectorAll('.splice-dot, .wlabel').forEach(el => {
+    el.classList.toggle('is-active', hasFocus && activeNets.has(el.dataset.net));
+  });
+  svgEl.querySelectorAll('.component').forEach(el => {
+    const c = Number(el.dataset.comp);
+    el.classList.toggle('is-primary', primaryComps.has(c));
+    el.classList.toggle('is-linked', !primaryComps.has(c) && linkedComps.has(c));
+  });
+  svgEl.querySelectorAll('.legend-swatch').forEach(el => {
+    el.classList.toggle('is-active', state.type === 'color' && el.dataset.swatch === activeColor);
+  });
+
+  // Update Component Legend rows — scroll to PRIMARY selected component first!
+  let primaryScrollTarget = null;
+  let linkedScrollTarget = null;
+  for (let i = 1; i <= 50; i++) {
+    const row = legendRows[i];
+    const tag = row.querySelector('.row-tag');
+    const isP = primaryComps.has(i);
+    const isL = !isP && linkedComps.has(i);
+    row.classList.toggle('is-primary', isP);
+    row.classList.toggle('is-linked', isL);
+    row.classList.toggle('is-dimmed', hasFocus && !isP && !isL);
+    if (isP) {
+      tag.textContent = 'Selected';
+      tag.className = 'row-tag shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded mt-0.5 bg-[var(--primary)] text-[var(--primary-foreground)]';
+      if (!primaryScrollTarget) primaryScrollTarget = row;
+    } else if (isL) {
+      tag.textContent = state.type === 'comp' ? 'Connected' : 'Linked';
+      tag.className = 'row-tag shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded mt-0.5 bg-amber-400/30 text-[var(--foreground)] border border-amber-500/50';
+      if (!linkedScrollTarget) linkedScrollTarget = row;
+    } else {
+      tag.className = 'row-tag hidden';
+    }
+  }
+  filterLegendList();
+  const scrollTarget = primaryScrollTarget || linkedScrollTarget;
+  if (scrollTarget && hasFocus) {
+    scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // Update Focus Banner
+  if (!hasFocus) {
+    focusSummary.innerHTML = '';
+  } else if (state.type === 'net') {
+    const net = NETS[state.id];
+    const chips = net.comps.map(c =>
+      `<button type="button" onclick="selectComponent(${c})" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-xs font-medium">#${c} ${COMPONENTS[c]}</button>`
+    ).join('');
+    focusSummary.innerHTML = `<span class="font-bold">Wire Net:</span> ${colorPillHTML(net.color)} <span class="font-semibold">${net.name}</span> <span class="text-[var(--muted-foreground)]">&rarr;</span> ${chips}`;
+  } else if (state.type === 'comp') {
+    const cid = state.id;
+    const allCompNets = [...new Set([...activeNets, ...compBusNets])];
+    const netChips = allCompNets.map(nid => {
+      const isBus = SHARED_BUSES.has(nid) && !activeNets.has(nid);
+      return `<button type="button" onclick="selectNet('${nid}')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--background)] border ${isBus ? 'border-dashed border-[var(--border)] opacity-80' : 'border-[var(--border)]'} hover:border-[var(--primary)] text-xs" title="${isBus ? 'Click to expand shared bus' : 'Click to isolate this circuit'}">${colorPillHTML(NETS[nid].color)}<span>${NETS[nid].name.split(' (')[0]}</span></button>`;
+    }).join('');
+    focusSummary.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] font-mono font-bold">#${cid}</span> <span class="font-bold">${COMPONENTS[cid]}</span> <span class="text-[var(--muted-foreground)]">&bull; Circuits:</span> ${netChips || '<span class="text-[var(--muted-foreground)]">Control / Indicator on Dashboard</span>'}`;
+  } else if (state.type === 'color') {
+    focusSummary.innerHTML = `<span class="font-bold">Wire Color Filter:</span> ${colorPillHTML(activeColor)} <span class="font-semibold">${COLOR_NAMES[activeColor]}</span> <span class="text-[var(--muted-foreground)]">(${linkedComps.size} connected components)</span>`;
+  }
+}
+
+function filterLegendList() {
+  const q = legendSearch.value.trim().toLowerCase();
+  const onlyLinked = chkLinkedOnly.checked && state.type !== null;
+  let visible = 0;
+  for (let i = 1; i <= 50; i++) {
+    const row = legendRows[i];
+    const matchText = !q || String(i) === q || `#${i}`.includes(q) || COMPONENTS[i].toLowerCase().includes(q);
+    const matchLink = !onlyLinked || row.classList.contains('is-primary') || row.classList.contains('is-linked');
+    const show = matchText && matchLink;
+    row.style.display = show ? '' : 'none';
+    if (show) visible++;
+  }
+  legendCount.textContent = `${visible}/50`;
+}
+
+window.selectNet = function(netId) {
+  if (state.type === 'net' && state.id === netId) { clearSelection(); return; }
+  state.type = 'net'; state.id = netId;
+  applySelection();
+};
+window.selectComponent = function(compId) {
+  if (state.type === 'comp' && state.id === compId) { clearSelection(); return; }
+  state.type = 'comp'; state.id = compId;
+  applySelection();
+};
+window.selectColor = function(code) {
+  if (state.type === 'color' && state.id === code) { clearSelection(); return; }
+  state.type = 'color'; state.id = code;
+  applySelection();
+};
+function clearSelection() {
+  state.type = null; state.id = null;
+  applySelection();
+}
+
+// Wire, Component, Legend Swatch & Background click listeners on SVG
+svgEl.addEventListener('click', e => {
+  if (wasDragging) return;
+  const sw = e.target.closest('.legend-swatch');
+  if (sw) { e.stopPropagation(); selectColor(sw.dataset.swatch); return; }
+  const comp = e.target.closest('.component');
+  if (comp) { e.stopPropagation(); selectComponent(Number(comp.dataset.comp)); return; }
+  const wire = e.target.closest('.wire-seg');
+  if (wire) { e.stopPropagation(); selectNet(wire.dataset.net); return; }
+  clearSelection();
+});
+
+svgEl.addEventListener('mouseover', e => {
+  const comp = e.target.closest('.component');
+  if (comp) {
+    const c = Number(comp.dataset.comp);
+    hoverReadout.textContent = `Component #${c}: ${COMPONENTS[c]} (click to focus)`;
+    return;
+  }
+  const wire = e.target.closest('.wire-seg');
+  if (wire) {
+    const net = NETS[wire.dataset.net];
+    hoverReadout.textContent = `Wire [${wire.dataset.color}] — ${net.name} • Connects: ${net.comps.map(c=>'#'+c).join(', ')}`;
+  }
+});
+
+// UI Buttons
+document.getElementById('btn-mode-dim').addEventListener('click', () => setFocusMode('dim'));
+document.getElementById('btn-mode-hide').addEventListener('click', () => setFocusMode('hide'));
+btnClear.addEventListener('click', clearSelection);
+document.getElementById('focus-clear-inline').addEventListener('click', clearSelection);
+legendSearch.addEventListener('input', filterLegendList);
+chkLinkedOnly.addEventListener('change', filterLegendList);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') clearSelection(); });
+
+// Mobile legend drawer toggle
+const legendPanel = document.getElementById('legend-panel');
+document.getElementById('btn-toggle-legend').addEventListener('click', () => {
+  legendPanel.classList.toggle('hidden');
+  legendPanel.classList.toggle('flex');
+});
+
+// Zoom & Pan controls
+const viewport = document.getElementById('canvas-viewport');
+const stage = document.getElementById('svg-stage');
+const zoomReadout = document.getElementById('zoom-readout');
+let zoom = 1, panX = 0, panY = 0, isDrag = false, wasDragging = false, startX = 0, startY = 0;
+
+function updateTransform() {
+  stage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  zoomReadout.textContent = `${Math.round(zoom * 100)}%`;
+}
+document.getElementById('btn-zoom-in').addEventListener('click', () => { zoom = Math.min(4.5, zoom * 1.25); updateTransform(); });
+document.getElementById('btn-zoom-out').addEventListener('click', () => { zoom = Math.max(0.6, zoom / 1.25); updateTransform(); });
+document.getElementById('btn-zoom-fit').addEventListener('click', () => { zoom = 1; panX = 0; panY = 0; updateTransform(); });
+
+viewport.addEventListener('wheel', e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+  zoom = Math.max(0.6, Math.min(4.5, zoom * factor));
+  updateTransform();
+}, { passive: false });
+
+viewport.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  isDrag = true; wasDragging = false;
+  startX = e.clientX - panX; startY = e.clientY - panY;
+  viewport.classList.add('dragging');
+});
+window.addEventListener('pointermove', e => {
+  if (!isDrag) return;
+  const nx = e.clientX - startX, ny = e.clientY - startY;
+  if (Math.hypot(nx - panX, ny - panY) > 4) wasDragging = true;
+  panX = nx; panY = ny;
+  updateTransform();
+});
+window.addEventListener('pointerup', () => {
+  isDrag = false;
+  viewport.classList.remove('dragging');
+  setTimeout(() => { wasDragging = false; }, 30);
+});
+
+// Direct Browser Download (SVG & 3x PNG straight to user's computer!)
+function getCleanSVGString() {
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute('width', '955');
+  clone.setAttribute('height', '710');
+  clone.querySelectorAll('.wire-hit').forEach(el => el.remove());
+  // Add inline font style so exported SVG looks identical everywhere
+  const st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+  st.textContent = 'text { font-family: Inter, Arial, Helvetica, sans-serif; }';
+  clone.insertBefore(st, clone.firstChild);
+  return new XMLSerializer().serializeToString(clone);
+}
+document.getElementById('btn-dl-svg').addEventListener('click', () => {
+  const blob = new Blob([getCleanSVGString()], { type: 'image/svg+xml;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '2022-24_125-300_2T_Color_Wiring_Diagram.svg';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+document.getElementById('btn-dl-png').addEventListener('click', () => {
+  const svgStr = getCleanSVGString();
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = 955 * 3; c.height = 710 * 3;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    c.toBlob(blob => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '2022-24_125-300_2T_Color_Wiring_Diagram.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }, 'image/png');
+  };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
+});
+</script>
+</body>
+</html>
